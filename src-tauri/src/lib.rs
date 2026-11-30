@@ -404,7 +404,7 @@ struct AccountInfo {
 
 async fn fetch_account(st: &AppState, addr: &str) -> R<Value> {
     let n = st.net.read().await;
-    match n.algod(&format!("/v2/accounts/{addr}?exclude=created-assets,created-apps,apps-local-state")).await {
+    match n.algod(&format!("/v2/accounts/{addr}?format=json")).await {
         Ok(v) => Ok(v),
         Err(e) if e.starts_with("404") => Ok(json!({"amount":0,"min-balance":100000,"assets":[]})),
         Err(e) => Err(e),

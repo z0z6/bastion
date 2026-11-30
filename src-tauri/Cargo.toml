@@ -1,6 +1,6 @@
 [package]
 name = "bastion-wallet"
-version = "1.0.0"
+version = "1.0.1"
 description = "Bastion – kwantoodporny portfel ALGO i USDC (Algorand mainnet)"
 authors = ["Bastion"]
 license = "MIT"
