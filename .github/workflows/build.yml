@@ -1,0 +1,134 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: src-tauri }
+      - name: System deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      - name: Testy kryptografii (KAT Falcon + porównanie z go-algorand-sdk)
+        working-directory: src-tauri
+        run: cargo test --lib --release
+
+  linux:
+    needs: test
+    runs-on: ubuntu-22.04   # starszy glibc => AppImage działa na większości dystrybucji
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: src-tauri }
+      - name: System deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf file libfuse2
+      - run: npm ci
+      - run: npx tauri build --bundles deb,appimage
+      - name: Zbierz artefakty
+        run: |
+          mkdir -p out
+          cp src-tauri/target/release/bundle/deb/*.deb out/
+          cp src-tauri/target/release/bundle/appimage/*.AppImage out/
+          cd out && sha256sum * > SHA256SUMS-linux.txt && cat SHA256SUMS-linux.txt
+      - uses: actions/upload-artifact@v4
+        with: { name: bastion-linux, path: out/* }
+
+  android:
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: android-actions/setup-android@v3
+      - name: NDK
+        run: |
+          sdkmanager --install "ndk;27.2.12479018" "platforms;android-36" "build-tools;35.0.0"
+          echo "NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> $GITHUB_ENV
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with: { workspaces: src-tauri }
+      - run: npm ci
+      - name: Generuj projekt Android
+        run: npx tauri android init --ci
+      - name: Utwardź manifest (bez kopii zapasowych, bez ruchu jawnym tekstem)
+        run: |
+          M=src-tauri/gen/android/app/src/main/AndroidManifest.xml
+          sed -i 's#<application#<application android:allowBackup="false" android:fullBackupContent="false" android:hasFragileUserData="false"#' "$M"
+          sed -i 's#android:usesCleartextTraffic="${usesCleartextTraffic}"#android:usesCleartextTraffic="false"#' "$M"
+          # bez trybu Android TV (portfel na telefon)
+          sed -i '/leanback/d;/LEANBACK_LAUNCHER/d' "$M"
+          cat "$M"
+      - name: Build APK (release, niepodpisany)
+        run: npx tauri android build --apk --target aarch64 armv7 x86_64
+      - name: Podpisz APK
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          BT=$ANDROID_SDK_ROOT/build-tools/35.0.0
+          IN=$(find src-tauri/gen/android/app/build/outputs/apk -name '*release*unsigned*.apk' -o -name '*-release.apk' | head -1)
+          echo "APK: $IN"
+          if [ -n "$KS_B64" ]; then
+            echo "$KS_B64" | base64 -d > ks.jks
+          else
+            echo "::warning::Brak sekretu ANDROID_KEYSTORE_B64 – podpis kluczem jednorazowym (aktualizacja wymaga reinstalacji)."
+            KS_PASS=$(openssl rand -hex 24); KEY_ALIAS=bastion
+            keytool -genkeypair -keystore ks.jks -storepass "$KS_PASS" -keypass "$KS_PASS" -alias "$KEY_ALIAS" \
+              -keyalg EC -groupname secp384r1 -validity 10000 -dname "CN=Bastion, O=Bastion"
+          fi
+          mkdir -p out
+          $BT/zipalign -p -f 4 "$IN" aligned.apk
+          $BT/apksigner sign --ks ks.jks --ks-pass "pass:$KS_PASS" --ks-key-alias "$KEY_ALIAS" \
+            --v2-signing-enabled true --v3-signing-enabled true --out out/Bastion-1.0.0-android.apk aligned.apk
+          $BT/apksigner verify --print-certs out/Bastion-1.0.0-android.apk
+          rm -f ks.jks aligned.apk
+          cd out && sha256sum * > SHA256SUMS-android.txt && cat SHA256SUMS-android.txt
+      - uses: actions/upload-artifact@v4
+        with: { name: bastion-android, path: out/* }
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - name: Atestacja pochodzenia (SLSA provenance)
+        uses: actions/attest-build-provenance@v2
+        with: { subject-path: "dist/*.apk, dist/*.deb, dist/*.AppImage" }
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true
