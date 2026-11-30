@@ -1,0 +1,17 @@
+{
+  "name": "bastion-wallet",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Bastion – kwantoodporny portfel ALGO i USDC (Algorand MainNet)",
+  "license": "MIT",
+  "scripts": {
+    "tauri": "tauri",
+    "build:linux": "tauri build --bundles deb,appimage",
+    "build:android": "tauri android build --apk --target aarch64 armv7 x86_64",
+    "test": "cd src-tauri && cargo test --lib"
+  },
+  "devDependencies": {
+    "@fontsource/inter": "^5.2.8",
+    "@tauri-apps/cli": "2.13.0"
+  }
+}
