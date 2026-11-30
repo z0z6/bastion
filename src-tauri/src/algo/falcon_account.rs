@@ -38,6 +38,7 @@ pub fn is_on_curve(a: &Addr) -> bool {
     CompressedEdwardsY(*a).decompress().is_some()
 }
 
+#[allow(dead_code)]
 pub struct PqLogicSig {
     pub program: Vec<u8>,
     pub address: Addr,

@@ -31,10 +31,6 @@ pub fn decode(s: &str) -> Result<Addr, String> {
     Ok(pk)
 }
 
-pub fn is_zero(a: &Addr) -> bool {
-    a.iter().all(|b| *b == 0)
-}
-
 /// Adres LogicSig = SHA512/256("Program" || program)
 pub fn logicsig_address(program: &[u8]) -> Addr {
     sha512_256(&[b"Program", program])

@@ -1,6 +1,7 @@
 //! Model kont w sejfie i podpisywanie.
 
-use crate::algo::{address, falcon_account, mnemonic, tx};
+use crate::algo::msgpack::D;
+use crate::algo::{address, address::Addr, falcon_account, mnemonic, pq, sha512_256, tx};
 use crate::falcon;
 use crate::secure::{random_bytes, SecretBuf};
 use serde::de::{self, Visitor};
@@ -65,6 +66,9 @@ impl<'de> Deserialize<'de> for Hex {
 pub struct Payload {
     pub v: u32,
     pub accounts: Vec<AccountRec>,
+    /// klucz profilu szybkiego odblokowania (PIN/odcisk) – tylko gdy włączone
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quick_key: Option<Hex>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -84,17 +88,29 @@ pub struct AccountRec {
     /// adres LogicSig klucza Falcon (dla konta ed25519 = docelowy adres autoryzacji)
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub falcon_address: Option<String>,
+    /// entropia natywnego klucza Falcon (v5, schemat "f1"); fraza = 25 słów Algorand
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pq_entropy: Option<Hex>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pq_address: Option<String>,
+    /// publiczny klucz natywny (hex) – potrzebny do symulacji opłat bez odszyfrowania sejfu
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pq_pk: Option<String>,
     #[serde(default)]
     pub created: u64,
 }
 
-#[derive(Serialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct AccountView {
     pub id: String,
     pub label: String,
     pub address: String,
     pub kind: String,
     pub falcon_address: Option<String>,
+    #[serde(default)]
+    pub pq_address: Option<String>,
+    #[serde(default)]
+    pub pq_pk: Option<String>,
 }
 
 impl AccountRec {
@@ -105,6 +121,8 @@ impl AccountRec {
             address: self.address.clone(),
             kind: self.kind.clone(),
             falcon_address: self.falcon_address.clone(),
+            pq_address: self.pq_address.clone(),
+            pq_pk: self.pq_pk.clone(),
         }
     }
 }
@@ -117,6 +135,10 @@ pub fn serialize_payload(p: &Payload) -> Result<SecretBuf, String> {
     let mut out = SecretBuf::with_capacity(512 * 1024);
     serde_json::to_writer(&mut out, p).map_err(|_| "Za dużo kont w sejfie".to_string())?;
     Ok(out)
+}
+
+pub fn hexs(b: &[u8]) -> String {
+    data_encoding::HEXLOWER.encode(b)
 }
 
 pub fn now() -> u64 {
@@ -143,6 +165,61 @@ pub fn falcon_from_entropy(entropy: &[u8], pass: &str) -> Result<FalconSigner, S
     Ok(FalconSigner { kp, lsig })
 }
 
+/// Nowe konto: natywny Falcon-1024 (v5). Fraza 25 słów zgodna z Pera / algokey.
+pub fn new_pq_account(label: &str) -> Result<(AccountRec, Vec<&'static str>), String> {
+    let mut ent = SecretBuf::zeroed(32);
+    random_bytes(ent.as_mut_slice());
+    let k = pq::derive(ent.as_slice())?;
+    let addr = address::encode(&k.address);
+    let mut e32 = [0u8; 32];
+    e32.copy_from_slice(ent.as_slice());
+    let words = mnemonic::algorand25_from_seed(&e32);
+    zeroize::Zeroize::zeroize(&mut e32);
+    Ok((
+        AccountRec {
+            id: new_id(),
+            label: label.to_string(),
+            address: addr.clone(),
+            kind: "pq".into(),
+            ed_seed: None,
+            falcon_entropy: None,
+            falcon_pass: None,
+            falcon_address: None,
+            pq_entropy: Some(Hex(ent)),
+            pq_address: Some(addr),
+            pq_pk: Some(hexs(&k.kp.public)),
+            created: now(),
+        },
+        words,
+    ))
+}
+
+/// Nowy klucz natywny dla istniejącego konta (cel rekey). Zwraca słowa do zapisania.
+pub fn add_pq_key(rec: &mut AccountRec) -> Result<Vec<&'static str>, String> {
+    let mut ent = SecretBuf::zeroed(32);
+    random_bytes(ent.as_mut_slice());
+    let k = pq::derive(ent.as_slice())?;
+    let mut e32 = [0u8; 32];
+    e32.copy_from_slice(ent.as_slice());
+    let words = mnemonic::algorand25_from_seed(&e32);
+    zeroize::Zeroize::zeroize(&mut e32);
+    rec.pq_address = Some(address::encode(&k.address));
+    rec.pq_pk = Some(hexs(&k.kp.public));
+    rec.pq_entropy = Some(Hex(ent));
+    Ok(words)
+}
+
+pub fn pq_key_of(rec: &AccountRec) -> Result<pq::PqKey, String> {
+    let e = rec.pq_entropy.as_ref().ok_or("Konto nie ma natywnego klucza Falcon")?;
+    let k = pq::derive(e.0.as_slice())?;
+    if Some(address::encode(&k.address)) != rec.pq_address {
+        return Err("Klucz Falcon nie zgadza się z zapisanym adresem – sejf mógł zostać uszkodzony".into());
+    }
+    Ok(k)
+}
+
+/// Konto LogicSig Falcon (24 słowa) – tylko do testów zgodności i starych sejfów.
+#[cfg(test)]
 pub fn new_falcon_account(label: &str) -> Result<(AccountRec, Vec<&'static str>), String> {
     let mut ent = SecretBuf::zeroed(32);
     random_bytes(ent.as_mut_slice());
@@ -151,7 +228,6 @@ pub fn new_falcon_account(label: &str) -> Result<(AccountRec, Vec<&'static str>)
     let mut e32 = [0u8; 32];
     e32.copy_from_slice(ent.as_slice());
     let words = mnemonic::entropy_to_bip39(&e32);
-    zeroize::Zeroize::zeroize(&mut e32);
     Ok((
         AccountRec {
             id: new_id(),
@@ -162,6 +238,9 @@ pub fn new_falcon_account(label: &str) -> Result<(AccountRec, Vec<&'static str>)
             falcon_entropy: Some(Hex(ent)),
             falcon_pass: None,
             falcon_address: Some(addr),
+            pq_entropy: None,
+            pq_address: None,
+            pq_pk: None,
             created: now(),
         },
         words,
@@ -189,54 +268,125 @@ pub fn falcon_signer_of(rec: &AccountRec) -> Result<FalconSigner, String> {
 pub enum SignerKind {
     /// klasyczny Ed25519 (NIE odporny kwantowo)
     Ed25519,
-    /// konto LogicSig Falcon (adres = adres programu)
+    /// konto LogicSig Falcon (adres = adres programu) – starszy typ
     FalconSelf,
-    /// konto Ed25519 przekluczone (rekey) na adres LogicSig Falcon
+    /// konto przekluczone (rekey) na adres LogicSig Falcon – starszy typ
     FalconRekeyed,
+    /// natywne konto Falcon-1024 (v5)
+    PqSelf,
+    /// konto przekluczone na natywny klucz Falcon-1024
+    PqRekeyed,
 }
 
-/// Podpisuje grupę: `txns[0]` to transakcja użytkownika, reszta to „dummy”
-/// (tylko dla Falcon). Zwraca bajty do wysłania.
-pub fn sign_group(rec: &AccountRec, kind: SignerKind, txns: &[tx::Txn]) -> Result<Vec<u8>, String> {
-    match kind {
-        SignerKind::Ed25519 => {
-            use ed25519_dalek::{Signer, SigningKey};
-            let seed = rec.ed_seed.as_ref().ok_or("Brak klucza Ed25519")?;
-            let mut s32 = [0u8; 32];
-            s32.copy_from_slice(seed.0.as_slice());
-            let sk = SigningKey::from_bytes(&s32);
-            zeroize::Zeroize::zeroize(&mut s32);
-            let pk = sk.verifying_key().to_bytes();
-            if address::encode(&pk) != rec.address {
-                return Err("Klucz Ed25519 nie zgadza się z adresem".into());
+impl SignerKind {
+    pub fn is_lsig(self) -> bool {
+        matches!(self, SignerKind::FalconSelf | SignerKind::FalconRekeyed)
+    }
+    pub fn is_pq(self) -> bool {
+        matches!(self, SignerKind::PqSelf | SignerKind::PqRekeyed)
+    }
+}
+
+/// Klucze potrzebne do podpisu – istnieją tylko na czas operacji.
+pub struct Signer {
+    pub kind: SignerKind,
+    ed: Option<ed25519_dalek::SigningKey>,
+    lsig: Option<FalconSigner>,
+    pq: Option<pq::PqKey>,
+}
+
+impl Signer {
+    pub fn new(rec: &AccountRec, kind: SignerKind) -> Result<Signer, String> {
+        let mut s = Signer { kind, ed: None, lsig: None, pq: None };
+        match kind {
+            SignerKind::Ed25519 => {
+                let seed = rec.ed_seed.as_ref().ok_or("Brak klucza Ed25519")?;
+                let mut s32 = [0u8; 32];
+                s32.copy_from_slice(seed.0.as_slice());
+                let sk = ed25519_dalek::SigningKey::from_bytes(&s32);
+                zeroize::Zeroize::zeroize(&mut s32);
+                if address::encode(&sk.verifying_key().to_bytes()) != rec.address {
+                    return Err("Klucz Ed25519 nie zgadza się z adresem".into());
+                }
+                s.ed = Some(sk);
             }
-            let mut out = Vec::new();
-            for t in txns {
-                let mut msg = b"TX".to_vec();
-                msg.extend_from_slice(&t.encode());
-                let sig = sk.sign(&msg).to_bytes();
-                out.extend(tx::signed_ed25519(t, &sig, None));
-            }
-            Ok(out)
+            SignerKind::FalconSelf | SignerKind::FalconRekeyed => s.lsig = Some(falcon_signer_of(rec)?),
+            SignerKind::PqSelf | SignerKind::PqRekeyed => s.pq = Some(pq_key_of(rec)?),
         }
-        SignerKind::FalconSelf | SignerKind::FalconRekeyed => {
-            let s = falcon_signer_of(rec)?;
-            let main = &txns[0];
-            let txid = main.id();
-            let sig = falcon::sign(s.kp.private.as_slice(), &txid)?;
-            // weryfikacja przed wysłaniem (wykrywa błędy sprzętu/pamięci)
-            if !falcon::verify(&s.kp.public, &sig, &txid) {
-                return Err("Autotest podpisu Falcon nie powiódł się".into());
-            }
-            let sgnr = if kind == SignerKind::FalconRekeyed { Some(s.lsig.address) } else { None };
-            if kind == SignerKind::FalconSelf && main.snd != s.lsig.address {
-                return Err("Nadawca nie jest kontem Falcon".into());
-            }
-            let mut out = tx::signed_lsig(main, &s.lsig.program, vec![sig], sgnr);
-            for d in &txns[1..] {
-                out.extend(tx::signed_lsig(d, &falcon_account::DUMMY_PROGRAM, vec![], None));
-            }
-            Ok(out)
+        Ok(s)
+    }
+
+    /// Adres, który faktycznie autoryzuje (sgnr dla kont przekluczonych).
+    fn sgnr(&self) -> Option<Addr> {
+        match self.kind {
+            SignerKind::FalconRekeyed => self.lsig.as_ref().map(|l| l.lsig.address),
+            SignerKind::PqRekeyed => self.pq.as_ref().map(|k| k.address),
+            _ => None,
         }
     }
+
+    /// Podpisuje jedną transakcję (mapa D) i zwraca SignedTxn (mapa D).
+    pub fn sign(&self, txn: &D) -> Result<D, String> {
+        let bytes = txn.encode();
+        let mut fields: Vec<(String, D)> = vec![("txn".into(), txn.clone())];
+        match self.kind {
+            SignerKind::Ed25519 => {
+                use ed25519_dalek::Signer as _;
+                let mut msg = b"TX".to_vec();
+                msg.extend_from_slice(&bytes);
+                let sig = self.ed.as_ref().unwrap().sign(&msg).to_bytes();
+                fields.push(("sig".into(), D::Bin(sig.to_vec())));
+            }
+            SignerKind::FalconSelf | SignerKind::FalconRekeyed => {
+                let s = self.lsig.as_ref().unwrap();
+                let txid = sha512_256(&[b"TX", &bytes]);
+                if self.kind == SignerKind::FalconSelf && txn.addr("snd") != Some(s.lsig.address) {
+                    return Err("Nadawca nie jest kontem Falcon".into());
+                }
+                let sig = falcon::sign(s.kp.private.as_slice(), &txid)?;
+                if !falcon::verify(&s.kp.public, &sig, &txid) {
+                    return Err("Autotest podpisu Falcon nie powiódł się".into());
+                }
+                fields.push((
+                    "lsig".into(),
+                    D::Map(vec![("l".into(), D::Bin(s.lsig.program.clone())), ("arg".into(), D::Arr(vec![D::Bin(sig)]))]),
+                ));
+            }
+            SignerKind::PqSelf | SignerKind::PqRekeyed => {
+                let k = self.pq.as_ref().unwrap();
+                if self.kind == SignerKind::PqSelf && txn.addr("snd") != Some(k.address) {
+                    return Err("Nadawca nie jest kontem Falcon".into());
+                }
+                fields.push(("pqsig".into(), k.sign_txn(&bytes)?));
+            }
+        }
+        if let Some(a) = self.sgnr() {
+            fields.push(("sgnr".into(), D::Bin(a.to_vec())));
+        }
+        Ok(D::Map(fields))
+    }
+}
+
+pub fn txn_d(t: &tx::Txn) -> D {
+    crate::algo::msgpack::decode(&t.encode()).expect("own txn")
+}
+
+/// Podpisuje grupę zbudowaną przez portfel: `txns[0]` to transakcja użytkownika,
+/// reszta to „dummy” (tylko dla starszych kont LogicSig). Zwraca bajty do wysłania.
+pub fn sign_group(rec: &AccountRec, kind: SignerKind, txns: &[tx::Txn]) -> Result<Vec<u8>, String> {
+    let signer = Signer::new(rec, kind)?;
+    let mut out = Vec::new();
+    for (i, t) in txns.iter().enumerate() {
+        let d = txn_d(t);
+        if i > 0 && kind.is_lsig() {
+            let s = D::Map(vec![
+                ("lsig".into(), D::Map(vec![("l".into(), D::Bin(falcon_account::DUMMY_PROGRAM.to_vec()))])),
+                ("txn".into(), d),
+            ]);
+            out.extend(s.encode());
+        } else {
+            out.extend(signer.sign(&d)?.encode());
+        }
+    }
+    Ok(out)
 }

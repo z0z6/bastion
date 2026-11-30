@@ -1,7 +1,6 @@
 //! Bufory na sekrety: stała pojemność (brak realokacji = brak porzuconych kopii),
 //! `mlock` (sekret nie trafia do swap/zram), zerowanie przy zwolnieniu.
 
-use zeroize::Zeroize;
 
 pub struct SecretBuf {
     buf: Vec<u8>,
@@ -42,16 +41,6 @@ impl SecretBuf {
     }
     pub fn as_mut_slice(&mut self) -> &mut [u8] {
         &mut self.buf
-    }
-    pub fn len(&self) -> usize {
-        self.buf.len()
-    }
-    pub fn truncate(&mut self, n: usize) {
-        let len = self.buf.len();
-        if n < len {
-            self.buf[n..].zeroize();
-            self.buf.truncate(n);
-        }
     }
 }
 

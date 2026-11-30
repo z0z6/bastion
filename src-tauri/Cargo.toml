@@ -1,6 +1,6 @@
 [package]
 name = "bastion-wallet"
-version = "1.0.1"
+version = "1.1.0"
 description = "Bastion – kwantoodporny portfel ALGO i USDC (Algorand mainnet)"
 authors = ["Bastion"]
 license = "MIT"
@@ -42,6 +42,10 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "htt
 rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "aws_lc_rs", "prefer-post-quantum"] }
 webpki-roots = "1"
 tokio = { version = "1", features = ["time", "sync", "macros"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "__rustls-tls"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+x25519-dalek = { version = "2", features = ["static_secrets", "zeroize"] }
+bs58 = "0.5"
 
 data-encoding = "2"
 qrcode = { version = "0.14", default-features = false, features = ["svg"] }

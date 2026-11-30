@@ -22,6 +22,12 @@ pub struct NodeSettings {
     pub algod_token: String,
     #[serde(default)]
     pub indexer_url: String,
+    /// WalletConnect (Reown Cloud) Project ID
+    #[serde(default)]
+    pub wc_project_id: String,
+    /// klucz API routera swapów Haystack (pusty = darmowy klucz publiczny)
+    #[serde(default)]
+    pub swap_api_key: String,
 }
 
 pub fn validate_url(u: &str) -> Result<(), String> {
@@ -53,7 +59,7 @@ pub struct Net {
     pub settings: NodeSettings,
 }
 
-fn tls_config() -> rustls::ClientConfig {
+pub fn tls_config() -> rustls::ClientConfig {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
     rustls::ClientConfig::builder_with_provider(provider)
@@ -130,6 +136,54 @@ impl Net {
     }
     pub async fn indexer(&self, path: &str) -> Result<Value, String> {
         self.get_json(self.indexer_bases(), path, false).await
+    }
+
+    /// POST do algod (np. simulate) – odpowiedź JSON.
+    pub async fn algod_post(&self, path: &str, body: Vec<u8>, ctype: &str) -> Result<Value, String> {
+        let mut last = String::from("Brak połączenia z siecią Algorand");
+        for b in self.algod_bases() {
+            let mut rq = self.client.post(format!("{b}{path}")).header("Content-Type", ctype).body(body.clone());
+            if !self.settings.algod_token.is_empty() {
+                rq = rq.header("X-Algo-API-Token", &self.settings.algod_token);
+            }
+            match rq.send().await {
+                Ok(r) => {
+                    let st = r.status();
+                    let v: Value = r.json().await.unwrap_or(Value::Null);
+                    if st.is_success() {
+                        return Ok(v);
+                    }
+                    return Err(format!("Węzeł zwrócił {st}: {}", v["message"].as_str().unwrap_or("")));
+                }
+                Err(e) => last = describe(e),
+            }
+        }
+        Err(last)
+    }
+
+    /// Zapytanie do zewnętrznego API (router swapów) – wyłącznie HTTPS.
+    pub async fn api(&self, method: &str, url: &str, headers: &[(&str, &str)], body: Option<Value>) -> Result<Value, String> {
+        if !url.starts_with("https://") {
+            return Err("Tylko HTTPS".into());
+        }
+        let mut rq = if method == "POST" { self.client.post(url) } else { self.client.get(url) };
+        for (k, v) in headers {
+            rq = rq.header(*k, *v);
+        }
+        if let Some(b) = body {
+            rq = rq.json(&b);
+        }
+        let r = rq.send().await.map_err(describe)?;
+        let st = r.status();
+        let text = r.text().await.map_err(describe)?;
+        if !st.is_success() {
+            let msg = serde_json::from_str::<Value>(&text)
+                .ok()
+                .and_then(|v| v["error"].as_str().or(v["message"].as_str()).map(|s| s.to_string()))
+                .unwrap_or_else(|| text.chars().take(160).collect());
+            return Err(format!("Usługa zwróciła {st}: {msg}"));
+        }
+        serde_json::from_str(&text).map_err(|_| "Niepoprawna odpowiedź usługi".to_string())
     }
 
     pub async fn submit(&self, raw: Vec<u8>) -> Result<String, String> {

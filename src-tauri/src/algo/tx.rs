@@ -67,23 +67,3 @@ pub fn group_id(txns: &[Txn]) -> [u8; 32] {
     let v = V::map(vec![("txlist", V::A(list))]);
     sha512_256(&[b"TG", &v.encode()])
 }
-
-pub fn signed_ed25519(txn: &Txn, sig: &[u8; 64], sgnr: Option<Addr>) -> Vec<u8> {
-    let mut f = vec![("sig", V::B(sig.to_vec())), ("txn", txn.to_value())];
-    if let Some(a) = sgnr {
-        f.push(("sgnr", V::F(a)));
-    }
-    V::map(f).encode()
-}
-
-pub fn signed_lsig(txn: &Txn, program: &[u8], args: Vec<Vec<u8>>, sgnr: Option<Addr>) -> Vec<u8> {
-    let lsig = V::map(vec![
-        ("l", V::B(program.to_vec())),
-        ("arg", V::A(args.into_iter().map(V::B).collect())),
-    ]);
-    let mut f = vec![("lsig", lsig), ("txn", txn.to_value())];
-    if let Some(a) = sgnr {
-        f.push(("sgnr", V::F(a)));
-    }
-    V::map(f).encode()
-}

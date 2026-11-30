@@ -1,9 +1,11 @@
 use serde::{Deserialize, Serialize};
 use tauri::{plugin::{Builder, TauriPlugin}, Manager, Runtime};
 
+#[allow(dead_code)]
 #[derive(Serialize)]
 struct DataArgs { data: String }
 
+#[allow(dead_code)]
 #[derive(Deserialize)]
 struct DataResp { data: String }
 
@@ -45,6 +47,49 @@ impl<R: Runtime> Bastion<R> {
         { return self.handle.run_mobile_plugin::<DataResp>("unwrap", DataArgs { data: b64 }).map(|r| r.data).map_err(|e| e.to_string()); }
         #[cfg(not(target_os = "android"))]
         { Err("unsupported".into()) }
+    }
+
+    /// Czy jest biometria klasy STRONG (odcisk palca).
+    pub fn bio_available(&self) -> bool {
+        #[cfg(target_os = "android")]
+        {
+            #[derive(Deserialize)]
+            struct A { available: bool }
+            return self.handle.run_mobile_plugin::<A>("bioAvailable", ()).map(|a| a.available).unwrap_or(false);
+        }
+        #[cfg(not(target_os = "android"))]
+        { false }
+    }
+
+    /// Szyfruje dane kluczem Keystore wymagającym odcisku (pokazuje okno biometrii).
+    #[allow(unused_variables)]
+    pub fn bio_enroll(&self, b64: String, title: String) -> Result<String, String> {
+        #[cfg(target_os = "android")]
+        {
+            #[derive(Serialize)]
+            struct E { data: String, title: String }
+            return self.handle.run_mobile_plugin::<DataResp>("bioEnroll", E { data: b64, title }).map(|r| r.data).map_err(|e| e.to_string());
+        }
+        #[cfg(not(target_os = "android"))]
+        { Err("unsupported".into()) }
+    }
+
+    /// Odszyfrowuje dane po potwierdzeniu odciskiem.
+    #[allow(unused_variables)]
+    pub fn bio_unlock(&self, blob: String, title: String) -> Result<String, String> {
+        #[cfg(target_os = "android")]
+        {
+            #[derive(Serialize)]
+            struct E { data: String, title: String }
+            return self.handle.run_mobile_plugin::<DataResp>("bioUnlock", E { data: blob, title }).map(|r| r.data).map_err(|e| e.to_string());
+        }
+        #[cfg(not(target_os = "android"))]
+        { Err("unsupported".into()) }
+    }
+
+    pub fn bio_delete(&self) {
+        #[cfg(target_os = "android")]
+        { let _ = self.handle.run_mobile_plugin::<serde_json::Value>("bioDelete", ()); }
     }
 
     pub fn info(&self) -> Option<DeviceInfo> {

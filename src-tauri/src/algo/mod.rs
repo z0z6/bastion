@@ -1,6 +1,7 @@
 pub mod address;
 pub mod falcon_account;
 pub mod mnemonic;
+pub mod pq;
 pub mod msgpack;
 pub mod tx;
 

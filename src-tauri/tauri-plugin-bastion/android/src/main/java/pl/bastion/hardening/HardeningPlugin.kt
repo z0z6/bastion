@@ -12,6 +12,10 @@ import android.security.keystore.StrongBoxUnavailableException
 import android.util.Base64
 import android.view.WindowManager
 import android.webkit.WebView
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.fragment.app.FragmentActivity
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
@@ -28,6 +32,12 @@ import javax.crypto.spec.GCMParameterSpec
 @InvokeArg
 class DataArgs {
     lateinit var data: String
+}
+
+@InvokeArg
+class BioArgs {
+    lateinit var data: String
+    var title: String? = null
 }
 
 /**
@@ -143,6 +153,119 @@ class HardeningPlugin(private val activity: Activity) : Plugin(activity) {
         } catch (e: Exception) {
             invoke.reject("keystore unwrap: " + e.javaClass.simpleName)
         }
+    }
+
+    // ---------------- biometria (odcisk palca) ----------------
+
+    private val bioAlias = "bastion-bio-v1"
+
+    private fun bioKey(create: Boolean): SecretKey? {
+        val ks = keyStore()
+        (ks.getKey(bioAlias, null) as? SecretKey)?.let { return it }
+        if (!create) return null
+        val b = KeyGenParameterSpec.Builder(bioAlias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .setUserAuthenticationRequired(true)
+            .setInvalidatedByBiometricEnrollment(true)
+        if (Build.VERSION.SDK_INT >= 30) {
+            b.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG)
+        }
+        val kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        kg.init(b.build())
+        return kg.generateKey()
+    }
+
+    @Command
+    fun bioAvailable(invoke: Invoke) {
+        val r = JSObject()
+        val bm = BiometricManager.from(activity)
+        r.put("available", bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) == BiometricManager.BIOMETRIC_SUCCESS)
+        invoke.resolve(r)
+    }
+
+    private fun prompt(title: String, cipher: Cipher, onOk: (Cipher) -> Unit, invoke: Invoke) {
+        activity.runOnUiThread {
+            try {
+                val fa = activity as FragmentActivity
+                val cb = object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                        val c = result.cryptoObject?.cipher
+                        if (c == null) { invoke.reject("bio: brak szyfru"); return }
+                        try { onOk(c) } catch (e: Exception) { invoke.reject("bio: " + e.javaClass.simpleName) }
+                    }
+                    override fun onAuthenticationError(code: Int, msg: CharSequence) {
+                        invoke.reject("bio-cancel: $msg")
+                    }
+                }
+                val info = BiometricPrompt.PromptInfo.Builder()
+                    .setTitle(title)
+                    .setSubtitle("Bastion")
+                    .setNegativeButtonText("Anuluj")
+                    .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                    .setConfirmationRequired(false)
+                    .build()
+                BiometricPrompt(fa, ContextCompat.getMainExecutor(activity), cb)
+                    .authenticate(info, BiometricPrompt.CryptoObject(cipher))
+            } catch (e: Exception) {
+                invoke.reject("bio: " + e.javaClass.simpleName)
+            }
+        }
+    }
+
+    @Command
+    fun bioEnroll(invoke: Invoke) {
+        try {
+            val args = invoke.parseArgs(BioArgs::class.java)
+            try { keyStore().deleteEntry(bioAlias) } catch (_: Exception) {}
+            val key = bioKey(true)!!
+            val c = Cipher.getInstance("AES/GCM/NoPadding")
+            c.init(Cipher.ENCRYPT_MODE, key)
+            val plain = Base64.decode(args.data, Base64.NO_WRAP)
+            prompt(args.title ?: "Włącz odblokowanie odciskiem", c, { cc ->
+                val ct = cc.doFinal(plain)
+                java.util.Arrays.fill(plain, 0)
+                val out = ByteArray(1 + cc.iv.size + ct.size)
+                out[0] = cc.iv.size.toByte()
+                System.arraycopy(cc.iv, 0, out, 1, cc.iv.size)
+                System.arraycopy(ct, 0, out, 1 + cc.iv.size, ct.size)
+                val r = JSObject()
+                r.put("data", Base64.encodeToString(out, Base64.NO_WRAP))
+                invoke.resolve(r)
+            }, invoke)
+        } catch (e: Exception) {
+            invoke.reject("bio: " + e.javaClass.simpleName)
+        }
+    }
+
+    @Command
+    fun bioUnlock(invoke: Invoke) {
+        try {
+            val args = invoke.parseArgs(BioArgs::class.java)
+            val blob = Base64.decode(args.data, Base64.NO_WRAP)
+            val ivLen = blob[0].toInt()
+            val key = bioKey(false) ?: throw IllegalStateException("no key")
+            val c = Cipher.getInstance("AES/GCM/NoPadding")
+            c.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, blob, 1, ivLen))
+            prompt(args.title ?: "Odblokuj portfel", c, { cc ->
+                val plain = cc.doFinal(blob, 1 + ivLen, blob.size - 1 - ivLen)
+                val r = JSObject()
+                r.put("data", Base64.encodeToString(plain, Base64.NO_WRAP))
+                java.util.Arrays.fill(plain, 0)
+                invoke.resolve(r)
+            }, invoke)
+        } catch (e: android.security.keystore.KeyPermanentlyInvalidatedException) {
+            invoke.reject("bio-invalidated")
+        } catch (e: Exception) {
+            invoke.reject("bio: " + e.javaClass.simpleName)
+        }
+    }
+
+    @Command
+    fun bioDelete(invoke: Invoke) {
+        try { keyStore().deleteEntry(bioAlias) } catch (_: Exception) {}
+        invoke.resolve(JSObject())
     }
 
     @Command
