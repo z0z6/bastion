@@ -65,8 +65,12 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "17" }
       - uses: android-actions/setup-android@v3
+        with:
+          # domyślnie akcja instaluje pakiet "tools", którego nowe sdkmanager już nie mają
+          packages: platform-tools
       - name: NDK
         run: |
+          yes | sdkmanager --licenses > /dev/null || true
           sdkmanager --install "ndk;27.2.12479018" "platforms;android-36" "build-tools;35.0.0"
           echo "NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.2.12479018" >> $GITHUB_ENV
       - uses: dtolnay/rust-toolchain@stable
