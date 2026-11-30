@@ -45,7 +45,8 @@ svg.i{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:var(--st
 .big small{font-size:15px;font-weight:600;color:var(--gray-400);letter-spacing:0;margin-left:4px}
 .hero .sub{font-size:var(--fs-body);color:var(--gray-400);overflow-wrap:anywhere}
 .hero .sub b{color:#fff;font-weight:600}
-.hero .row{display:flex;gap:8px;margin-top:14px}
+.hero .row{display:flex;gap:6px;margin-top:14px}
+.hero .row .pill{padding:0 8px;font-size:13px;gap:6px;min-width:0}
 .hero .addr{margin-top:12px;display:flex;align-items:center;gap:8px;font:500 11px ui-monospace,"JetBrains Mono",monospace;color:var(--gray-400);cursor:pointer}
 .hero .addr svg.i{width:14px;height:14px}
 

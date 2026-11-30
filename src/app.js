@@ -46,6 +46,10 @@
     x: [['path', { d: 'M18 6 6 18M6 6l12 12' }]],
     import: [['path', { d: 'M12 3v12M7 10l5 5 5-5' }], ['path', { d: 'M5 21h14' }]],
     cpu: [['rect', { x: 4, y: 4, width: 16, height: 16, rx: 2 }], ['rect', { x: 9, y: 9, width: 6, height: 6, rx: 1 }], ['path', { d: 'M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2' }]],
+    swap: [['path', { d: 'M16 3l4 4-4 4' }], ['path', { d: 'M20 7H4' }], ['path', { d: 'M8 21l-4-4 4-4' }], ['path', { d: 'M4 17h16' }]],
+    link: [['path', { d: 'M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71' }], ['path', { d: 'M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71' }]],
+    finger: [['path', { d: 'M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4' }], ['path', { d: 'M14 13.12c0 2.38 0 6.38-1 8.88' }], ['path', { d: 'M17.29 21.02c.12-.6.43-2.3.5-3.02' }], ['path', { d: 'M2 12a10 10 0 0 1 18-6' }], ['path', { d: 'M2 16h.01' }], ['path', { d: 'M21.8 16c.2-2 .131-5.354 0-6' }], ['path', { d: 'M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2' }], ['path', { d: 'M8.65 22c.21-.66.45-1.32.57-2' }], ['path', { d: 'M9 6.8a6 6 0 0 1 9 5.2v2' }]],
+    del: [['path', { d: 'M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2Z' }], ['path', { d: 'm18 9-6 6M12 9l6 6' }]],
     atom: [['circle', { cx: 12, cy: 12, r: 1 }], ['path', { d: 'M20.2 20.2c2.04-2.03.02-7.36-4.5-11.9-4.54-4.52-9.87-6.54-11.9-4.5-2.04 2.03-.02 7.36 4.5 11.9 4.54 4.52 9.87 6.54 11.9 4.5Z' }], ['path', { d: 'M15.7 15.7c4.52-4.54 6.54-9.87 4.5-11.9-2.03-2.04-7.36-.02-11.9 4.5-4.52 4.54-6.54 9.87-4.5 11.9 2.03 2.04 7.36.02 11.9-4.5Z' }]],
   };
   function icon(name, cls = 'i') {
@@ -165,7 +169,7 @@
   }
   function nav() {
     const b = (id, ic, label, fn) => h('button', { class: S.tab === id ? 'on' : '', onclick: () => { S.tab = id; reset(fn); } }, icon(ic), label);
-    return h('nav', { class: 'nav' }, b('wallet', 'wallet', 'Portfel', home), b('security', 'shield', 'Ochrona', security), b('settings', 'sliders', 'Ustawienia', settings));
+    return h('nav', { class: 'nav' }, b('wallet', 'wallet', 'Portfel', home), b('dapps', 'link', 'dAppy', dapps), b('security', 'shield', 'Ochrona', security), b('settings', 'sliders', 'Ustawienia', settings));
   }
 
   // ---------- arkusze ----------
@@ -230,7 +234,7 @@
         h('h2', { class: 'title', text: 'Bastion' }),
         h('p', { class: 'lead', text: 'Portfel ALGO i USDC na Algorand MainNet, odporny na komputery kwantowe.' }),
         h('section', { class: 'panel' },
-          feat('atom', 'Falcon-1024', 'Podpis post-kwantowy wybrany przez NIST, weryfikowany przez sieć Algorand (falcon_verify, AVM v12).'),
+          feat('atom', 'Falcon-1024', 'Natywne konta post-kwantowe Algorand v5 – podpis wybrany przez NIST, weryfikowany przez sieć. Działa z dAppami i swapami.'),
           feat('lock', 'Sejf kaskadowy', 'Argon2id → AES-256-GCM-SIV + XChaCha20-Poly1305. Klucze nie opuszczają rdzenia Rust.'),
           plat === 'android'
             ? feat('cpu', 'Klucz sprzętowy', 'Sejf powiązany z Android Keystore / StrongBox. Blokada zrzutów ekranu.')
@@ -258,7 +262,7 @@
 
   function createVault(mode) {
     const restore = mode === 'restore';
-    const phrase = restore ? h('textarea', { class: 'inp', placeholder: '24 słowa (Falcon) albo 25 słów (Algorand / Pera / Defly)', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' }) : null;
+    const phrase = restore ? h('textarea', { class: 'inp', placeholder: '25 słów (Algorand / Pera) albo 24 słowa (Falcon LogicSig)', autocomplete: 'off', autocapitalize: 'none', spellcheck: 'false' }) : null;
     const pass39 = h('input', { class: 'inp', type: 'password', autocomplete: 'off', placeholder: 'Zwykle puste' });
     const adv = h('div', { class: 'hidden' }, h('label', { class: 'f', text: 'Hasło BIP-39 do frazy Falcon (opcjonalne)' }), pass39);
     const pw = h('input', { class: 'inp', type: 'password', autocomplete: 'new-password', placeholder: 'Min. 12 znaków' });
@@ -274,7 +278,9 @@
       busy(btn, true, 'Szyfrowanie sejfu…');
       try {
         if (restore) {
-          S.accounts = await call('restore_vault', { password: pw.value, phrase: phrase.value, passphrase: pass39.value || null });
+          const variant = await chooseVariant(phrase.value);
+          if (variant === undefined) { busy(btn, false); return; }
+          S.accounts = await call('restore_vault', { password: pw.value, phrase: phrase.value, passphrase: pass39.value || null, variant });
           wipe(pw, pw2, phrase, pass39);
           S.status.has_vault = S.status.unlocked = true;
           S.cur = S.accounts[0].id;
@@ -299,7 +305,7 @@
       header(restore ? 'Przywróć portfel' : 'Nowy portfel'),
       restore ? h('section', {},
         h('h2', { class: 'title', text: 'Fraza odzyskiwania' }),
-        h('p', { class: 'lead', text: '24 słowa przywracają konto Falcon (zgodne z narzędziem Algorand Foundation). 25 słów importuje klasyczne konto Algorand – później ochronisz je kluczem Falcon.' }),
+        h('p', { class: 'lead', text: '25 słów: fraza Algorand / Pera – wybierzesz konto klasyczne albo natywne Falcon. 24 słowa: starsze konto Falcon (LogicSig).' }),
         phrase,
         h('p', { class: 'note' }, h('a', { onclick: (ev) => { adv.classList.toggle('hidden'); ev.target.remove(); }, style: 'cursor:pointer;text-decoration:underline', text: 'Fraza ma dodatkowe hasło BIP-39?' })),
         adv) : null,
@@ -316,11 +322,11 @@
       header('Fraza odzyskiwania', { noBack: true }),
       h('section', { class: 'hero' },
         h('div', { class: 'cap' }, icon('key'), title || 'Zapisz frazę'),
-        h('div', { class: 'big' }, String(w.length), h('small', { text: 'słowa · Falcon-1024' })),
+        h('div', { class: 'big' }, String(w.length), h('small', { text: (w.length === 25 ? 'słów · Falcon-1024 natywny' : 'słowa · Falcon-1024') })),
         h('div', { class: 'sub', text: 'Zapisz ręcznie na papierze, w kolejności. Bez zdjęć, chmury i schowka. Kto zna frazę – ma środki.' })),
       h('section', { class: 'panel' }, grid),
       h('button', { class: 'pill cta', onclick: () => { grid.remove(); const ww = w; w = null; go(verifyWords, ww, onDone); } }, sparkle(), 'Zapisałem – sprawdź mnie'),
-      h('p', { class: 'note c', text: 'Fraza jest zgodna z CLI algorandfoundation/falcon-signatures (falcon create --from-mnemonic).' }));
+      h('p', { class: 'note c', text: w.length === 25 ? 'Standardowa fraza Algorand – działa też w Pera Wallet i algokey (klucz Falcon z tej samej frazy).' : 'Fraza zgodna z CLI algorandfoundation/falcon-signatures.' }));
   }
 
   function verifyWords(words, onDone) {
@@ -348,6 +354,8 @@
   }
 
   function unlockScreen() {
+    if (!S.forcePassword && S.quick && (S.quick.pin || S.quick.bio)) return unlockQuick(S.quick);
+    S.forcePassword = false;
     const pw = h('input', { class: 'inp', type: 'password', autocomplete: 'current-password', placeholder: 'Hasło portfela' });
     const msg = h('div', { class: 'field-msg bad' });
     const btn = h('button', { class: 'pill cta' }, sparkle(), 'Odblokuj');
@@ -381,6 +389,7 @@
   // ---------- portfel ----------
   function protChip(p, onDark) {
     if (p === 'pq') return h('span', { class: 'chip' + (onDark ? ' ink' : '') }, icon('shieldCheck'), 'Falcon-1024');
+    if (p === 'pq-lsig') return h('span', { class: 'chip warn' }, icon('alert'), 'Falcon LogicSig');
     if (p === 'classic') return h('span', { class: 'chip warn' }, icon('alert'), 'Ed25519 – niechronione');
     if (p === 'foreign') return h('span', { class: 'chip warn' }, icon('alert'), 'Obcy klucz');
     return h('span', { class: 'chip' + (onDark ? ' ink' : '') }, '…');
@@ -391,12 +400,12 @@
     if (!a) return reset(unlockScreen);
     const bigEl = h('div', { class: 'big' }, '—', h('small', { text: 'ALGO' }));
     const subEl = h('div', { class: 'sub' }, h('span', { class: 'spin', style: 'display:inline-block;width:10px;height:10px;vertical-align:middle' }));
-    const chipBox = h('span', {}, protChip(a.kind === 'falcon' ? 'pq' : null, true));
+    const chipBox = h('span', {}, protChip(a.kind === 'pq' ? 'pq' : a.kind === 'falcon' ? 'pq-lsig' : null, true));
     const assets = h('div', {}, h('div', { class: 'center' }, h('span', { class: 'spin dk' })));
     const hist = h('div', {}, h('div', { class: 'center' }, h('span', { class: 'spin dk' })));
     add(
       h('header', { class: 'hdr' },
-        h('button', { class: 'acct-pill', onclick: accountSheet }, h('span', { class: 'dot' }, icon(a.kind === 'falcon' ? 'shieldCheck' : 'key')), h('span', { text: a.label }), icon('down')),
+        h('button', { class: 'acct-pill', onclick: accountSheet }, h('span', { class: 'dot' }, icon(a.kind === 'ed25519' ? 'key' : 'shieldCheck')), h('span', { text: a.label }), icon('down')),
         h('span', {}),
         h('button', { class: 'icon-btn', 'aria-label': 'Zablokuj', onclick: lockNow }, icon('lock'))),
       h('section', { class: 'hero' },
@@ -405,7 +414,8 @@
         h('div', { class: 'addr', onclick: () => copy(a.address, 'Skopiowano adres') }, h('span', { text: short(a.address) }), icon('copy')),
         h('div', { class: 'row' },
           h('button', { class: 'pill light', onclick: () => go(sendScreen) }, icon('send'), 'Wyślij'),
-          h('button', { class: 'pill light', onclick: () => go(receiveScreen) }, icon('recv'), 'Odbierz'))),
+          h('button', { class: 'pill light', onclick: () => go(receiveScreen) }, icon('recv'), 'Odbierz'),
+          h('button', { class: 'pill light', onclick: () => go(swapScreen) }, icon('swap'), 'Wymień'))),
       h('section', { class: 'panel' }, h('h2', {}, 'Aktywa', h('a', { onclick: () => reset(home) }, 'Odśwież')), assets),
       h('section', { class: 'panel' }, h('h2', {}, 'Historia', h('span', { class: 'muted', style: 'font-size:11px;font-weight:500', text: 'ostatnie 40' })), hist));
 
@@ -425,6 +435,14 @@
           : h('div', { class: 'asset' }, h('div', { class: 'ic', text: '$' }),
               h('div', { class: 'nm' }, h('b', { text: 'USD Coin' }), h('small', { text: 'Wymaga włączenia (0.1 ALGO rezerwy)' })),
               h('button', { class: 'pill dark sm', onclick: (e) => optIn(e.currentTarget) }, 'Włącz USDC')));
+      (i.others || []).forEach((o) => assets.append(h('div', { class: 'asset' }, h('div', { class: 'ic', text: (o.name || '?').slice(0, 2) }),
+        h('div', { class: 'nm' }, h('b', { text: o.name }), h('small', { text: 'ASA ' + o.id })),
+        h('div', { class: 'val tnum' }, o.amount, h('small', { text: o.name })))));
+      if (i.protection === 'pq-lsig') {
+        assets.append(h('div', { class: 'asset', style: 'margin-top:8px' }, h('div', { class: 'ic', style: 'background:var(--orange-50);color:var(--orange-500)' }, icon('alert')),
+          h('div', { class: 'nm' }, h('b', { text: 'Starszy typ konta Falcon' }), h('small', { text: 'Przejdź na natywny Falcon – potrzebne do dAppów i swapów' })),
+          h('button', { class: 'pill dark sm', onclick: () => { S.tab = 'security'; reset(security); } }, 'Przejdź')));
+      }
       if (i.protection === 'classic') {
         assets.append(h('div', { class: 'asset', style: 'margin-top:8px' }, h('div', { class: 'ic', style: 'background:var(--orange-50);color:var(--orange-500)' }, icon('alert')),
           h('div', { class: 'nm' }, h('b', { text: 'Konto bez ochrony kwantowej' }), h('small', { text: 'Przeklucz je na Falcon-1024 – adres się nie zmieni' })),
@@ -460,8 +478,8 @@
 
   function accountSheet() {
     const rows = S.accounts.map((a) => h('div', { class: 'row-item click', onclick: () => { S.cur = a.id; closeSheet(); reset(home); } },
-      h('div', { class: 'ic' + (a.id === S.cur ? ' dark' : '') }, icon(a.kind === 'falcon' ? 'shieldCheck' : 'key')),
-      h('div', { class: 'tx' }, h('b', { text: a.label }), h('small', { text: short(a.address) + (a.kind === 'falcon' ? ' · Falcon-1024' : ' · Ed25519') })),
+      h('div', { class: 'ic' + (a.id === S.cur ? ' dark' : '') }, icon(a.kind === 'ed25519' ? 'key' : 'shieldCheck')),
+      h('div', { class: 'tx' }, h('b', { text: a.label }), h('small', { text: short(a.address) + (a.kind === 'pq' ? ' · Falcon-1024' : a.kind === 'falcon' ? ' · Falcon LogicSig' : ' · Ed25519') })),
       a.id === S.cur ? icon('check') : null));
     sheet(h('h2', { class: 'title', text: 'Konta' }), h('div', {}, rows),
       h('button', { class: 'pill dark block', onclick: () => { closeSheet(); addAccount(false); } }, icon('plus'), 'Nowe konto Falcon'),
@@ -472,7 +490,8 @@
     await invoke('lock').catch(() => {});
     S.accounts = [];
     S.status.unlocked = false;
-    reset(unlockScreen);
+    closeSheet();
+    render();
   }
 
   async function optIn(btn) {
@@ -631,7 +650,7 @@
     add(header('Ochrona', { noBack: true, right: h('button', { class: 'icon-btn', onclick: lockNow }, icon('lock')) }), heroBox,
       h('section', { class: 'panel' }, h('h2', {}, 'Środowisko', h('a', { onclick: () => reset(security) }, 'Sprawdź ponownie')), checks),
       h('section', { class: 'panel' }, h('h2', { text: 'Kryptografia' }),
-        kv('Podpis kont', 'Falcon-1024 (det.)'),
+        kv('Podpis kont', 'Falcon-1024 natywny (v5)'),
         kv('Bezpieczeństwo kwantowe', 'NIST poziom 5'),
         kv('KDF hasła', 'Argon2id 256 MiB / 128 MiB'),
         kv('Szyfrowanie sejfu', 'AES-256-GCM-SIV + XChaCha20'),
@@ -644,13 +663,19 @@
         heroBox.replaceChildren(h('section', { class: 'hero' },
           h('div', { class: 'cap' }, icon('alert'), a.label + ' · ' + short(a.address)),
           h('div', { class: 'big', text: 'Ed25519' }),
-          h('div', { class: 'sub', text: 'Klasyczny podpis. Klucz publiczny jest jawny na łańcuchu – przyszły komputer kwantowy mógłby odtworzyć z niego klucz prywatny.' }),
+          h('div', { class: 'sub', text: 'Klasyczny podpis. Klucz publiczny jest jawny na łańcuchu – przyszły komputer kwantowy mógłby odtworzyć z niego klucz prywatny. Twoja fraza 25 słów zawiera już klucz Falcon – wystarczy go włączyć.' }),
           h('div', { class: 'row' }, h('button', { class: 'pill light', onclick: (e) => rekeyFlow(e.currentTarget) }, sparkle(), 'Ochroń kluczem Falcon'))));
+      } else if (p === 'pq-lsig') {
+        heroBox.replaceChildren(h('section', { class: 'hero' },
+          h('div', { class: 'cap' }, icon('alert'), a.label + ' · ' + short(a.address)),
+          h('div', { class: 'big', text: 'Falcon LogicSig' }),
+          h('div', { class: 'sub', text: 'Konto jest odporne kwantowo, ale to starszy typ: podpis zajmuje ~3 KB i nie mieści się w transakcjach dAppów ani swapów. Przejdź na natywny Falcon (Algorand v5) – adres i środki zostają.' }),
+          h('div', { class: 'row' }, h('button', { class: 'pill light', onclick: (e) => rekeyFlow(e.currentTarget) }, sparkle(), 'Przejdź na natywny Falcon'))));
       } else if (p === 'pq') {
         heroBox.replaceChildren(h('section', { class: 'hero' },
           h('div', { class: 'cap' }, icon('shieldCheck'), a.label + ' · ' + short(a.address)),
           h('div', { class: 'big', text: 'Falcon-1024' }),
-          h('div', { class: 'sub', text: a.kind === 'falcon' ? 'Konto LogicSig z kluczem post-kwantowym. Każda transakcja wymaga podpisu Falcon.' : 'Konto przekluczone (rekey) na Falcon. Stary klucz Ed25519 nie ma już władzy nad środkami.' })));
+          h('div', { class: 'sub', text: a.kind === 'pq' ? 'Natywne konto Falcon (Algorand v5). Adres nie odpowiada żadnemu kluczowi Ed25519 – tylko podpis Falcon może wydać środki.' : 'Konto przekluczone (rekey) na natywny klucz Falcon. Stary klucz nie ma już władzy nad środkami.' })));
       } else if (p === 'foreign') {
         heroBox.replaceChildren(h('section', { class: 'hero' }, h('div', { class: 'cap', text: a.label }), h('div', { class: 'big', text: 'Obcy klucz' }), h('div', { class: 'sub', text: 'Konto jest przekluczone na adres, do którego ten portfel nie ma klucza.' })));
       } else {
@@ -669,23 +694,25 @@
 
   async function rekeyFlow(btn) {
     const a = cur();
-    const p = await promptPassword('Ochroń konto kluczem Falcon', 'Wygenerujemy klucz Falcon-1024 i zapiszemy go w sejfie, zanim cokolwiek trafi do sieci. Potem jedna transakcja rekey (opłata 0.001 ALGO). Adres konta się nie zmieni.', 'Generuj klucz');
+    const p = await promptPassword('Przejdź na natywny Falcon', 'Klucz Falcon trafia do sejfu, zanim cokolwiek pójdzie do sieci. Potem jedna transakcja rekey. Adres konta i środki się nie zmieniają.', 'Dalej');
     if (!p) return;
-    busy(btn, true, 'Generowanie…');
+    busy(btn, true, 'Przygotowanie…');
+    const next = async () => {
+      try {
+        const d = await call('prepare_rekey', { id: a.id });
+        reset(review, d);
+      } catch (e) {
+        toast(errMsg(e), true);
+        S.tab = 'security';
+        reset(security);
+      }
+    };
     try {
       const r = await call('rekey_begin', { password: p, id: a.id });
       S.accounts = await call('accounts');
       busy(btn, false);
-      go(showWords, r.words, async () => {
-        try {
-          const d = await call('prepare_rekey', { id: a.id });
-          reset(review, d);
-        } catch (e) {
-          toast(errMsg(e), true);
-          S.tab = 'security';
-          reset(security);
-        }
-      }, 'Nowa fraza Falcon dla ' + a.label);
+      if (!r.words.length) return next();
+      go(showWords, r.words, next, 'Nowa fraza Falcon dla ' + a.label);
     } catch (e) {
       busy(btn, false);
       toast(errMsg(e), true);
@@ -695,19 +722,21 @@
   // ---------- ustawienia ----------
   function settings() {
     const list = h('div', {}, S.accounts.map((a) => h('div', { class: 'row-item click', onclick: () => accountActions(a) },
-      h('div', { class: 'ic' + (a.kind === 'falcon' ? ' dark' : '') }, icon(a.kind === 'falcon' ? 'shieldCheck' : 'key')),
+      h('div', { class: 'ic' + (a.kind !== 'ed25519' ? ' dark' : '') }, icon(a.kind === 'ed25519' ? 'key' : 'shieldCheck')),
       h('div', { class: 'tx' }, h('b', { text: a.label }), h('small', { text: short(a.address) })),
-      h('span', { class: 'chip', text: a.kind === 'falcon' ? 'Falcon' : a.falcon_address ? 'Ed25519 → Falcon' : 'Ed25519' }))));
+      h('span', { class: 'chip', text: a.kind === 'pq' ? 'Falcon' : a.kind === 'falcon' ? 'Falcon LogicSig' : 'Ed25519' }))));
     const algod = h('input', { class: 'inp mono', placeholder: 'domyślnie: Nodely + AlgoNode (failover)', autocomplete: 'off', spellcheck: 'false' });
     const token = h('input', { class: 'inp mono', type: 'password', placeholder: 'token API (opcjonalnie)', autocomplete: 'off' });
     const idx = h('input', { class: 'inp mono', placeholder: 'domyślnie: Nodely indexer', autocomplete: 'off', spellcheck: 'false' });
-    call('get_settings').then((s) => { algod.value = s.algod_url || ''; token.value = s.algod_token || ''; idx.value = s.indexer_url || ''; });
+    const wcId = h('input', { class: 'inp mono', placeholder: 'np. 3f1c…', autocomplete: 'off', spellcheck: 'false' });
+    const swapKey = h('input', { class: 'inp mono', type: 'password', placeholder: 'domyślnie: klucz darmowy', autocomplete: 'off' });
+    call('get_settings').then((s) => { algod.value = s.algod_url || ''; token.value = s.algod_token || ''; idx.value = s.indexer_url || ''; wcId.value = s.wc_project_id || ''; swapKey.value = s.swap_api_key || ''; });
     const save = h('button', { class: 'pill dark block' }, 'Zapisz ustawienia sieci');
     save.onclick = async () => {
       busy(save, true, 'Sprawdzanie węzła…');
       try {
-        await call('set_settings', { settings: { algod_url: algod.value.trim(), algod_token: token.value.trim(), indexer_url: idx.value.trim() } });
-        toast('Zapisano – węzeł to Algorand MainNet');
+        await call('set_settings', { settings: { algod_url: algod.value.trim(), algod_token: token.value.trim(), indexer_url: idx.value.trim(), wc_project_id: wcId.value.trim(), swap_api_key: swapKey.value.trim() } });
+        toast('Zapisano ustawienia');
       } catch (e) { toast(errMsg(e), true); }
       busy(save, false);
     };
@@ -716,8 +745,14 @@
     add(header('Ustawienia', { noBack: true }),
       h('section', { class: 'panel', style: 'margin-top:0' }, h('h2', { text: 'Konta' }), list,
         h('div', { class: 'grid2', style: 'margin-top:10px' },
-          h('button', { class: 'tile', style: 'background:#fff', onclick: () => addAccount(false) }, h('span', { class: 'ic', style: 'background:var(--gray-100)' }, icon('plus')), h('span', {}, 'Nowe konto', h('br'), h('small', { text: 'Falcon-1024' }))),
+          h('button', { class: 'tile', style: 'background:#fff', onclick: () => addAccount(false) }, h('span', { class: 'ic', style: 'background:var(--gray-100)' }, icon('plus')), h('span', {}, 'Nowe konto', h('br'), h('small', { text: 'Falcon-1024 natywny' }))),
           h('button', { class: 'tile', style: 'background:#fff', onclick: () => addAccount(true) }, h('span', { class: 'ic', style: 'background:var(--gray-100)' }, icon('import')), h('span', {}, 'Importuj', h('br'), h('small', { text: '24 lub 25 słów' }))))),
+      h('section', { class: 'panel' }, h('h2', { text: 'Szybkie odblokowanie' }), quickPanel()),
+      h('section', { class: 'panel' }, h('h2', { text: 'WalletConnect' }),
+        h('label', { class: 'f', style: 'margin-top:0', text: 'Project ID z cloud.reown.com (32 znaki)' }), wcId,
+        h('label', { class: 'f', text: 'Klucz API swapów Haystack (opcjonalny)' }), swapKey,
+        h('button', { class: 'pill dark block', onclick: (e) => save.onclick(e) }, 'Zapisz'),
+        h('p', { class: 'note', text: 'Project ID jest bezpłatny: załóż konto w Reown Cloud, utwórz projekt typu „Wallet” i skopiuj jego ID. Pusty klucz swapów = darmowy limit 60 zapytań/min.' })),
       h('section', { class: 'panel' }, h('h2', { text: 'Sejf' }),
         h('button', { class: 'pill line block', style: 'margin-top:0', onclick: changePassword }, icon('key'), 'Zmień hasło'),
         h('button', { class: 'pill dark block', onclick: lockNow }, icon('lock'), 'Zablokuj teraz'),
@@ -751,8 +786,10 @@
       const blocks = [];
       if (r.falcon) blocks.push(h('h2', {}, 'Falcon-1024 · 24 słowa'), h('div', { class: 'words' }, r.falcon.map((x, i) => h('div', {}, h('i', { text: String(i + 1) }), x))),
         r.falcon_has_passphrase ? h('p', { class: 'note', text: 'Ta fraza używa dodatkowego hasła BIP-39.' }) : null);
-      if (r.algorand) blocks.push(h('h2', { style: 'margin-top:14px' }, 'Algorand Ed25519 · 25 słów'), h('div', { class: 'words' }, r.algorand.map((x, i) => h('div', {}, h('i', { text: String(i + 1) }), x))),
-        r.falcon ? h('p', { class: 'note', text: 'Po rekey fraza 25 słów sama NIE wystarcza do wydawania środków – potrzebna jest fraza Falcon.' }) : null);
+      if (r.algorand) blocks.push(h('h2', { style: 'margin-top:14px' }, r.kind === 'pq' ? 'Falcon natywny · 25 słów' : 'Fraza Algorand · 25 słów'), h('div', { class: 'words' }, r.algorand.map((x, i) => h('div', {}, h('i', { text: String(i + 1) }), x))),
+        h('p', { class: 'note', text: r.kind === 'ed25519' ? 'Ta sama fraza daje klucz Ed25519 i natywny klucz Falcon (jak w Pera).' : 'Działa w Pera Wallet i algokey.' }));
+      if (r.pq) blocks.push(h('h2', { style: 'margin-top:14px' }, 'Nowy klucz Falcon natywny · 25 słów'), h('div', { class: 'words' }, r.pq.map((x, i) => h('div', {}, h('i', { text: String(i + 1) }), x))),
+        h('p', { class: 'note accent', text: 'Po przejściu na natywny Falcon TO jest fraza, która wydaje środki z tego konta.' }));
       sheet(h('section', { class: 'panel', style: 'margin-top:0' }, ...blocks), h('button', { class: 'pill dark block', onclick: closeSheet }, 'Zamknij'));
     } catch (e) { toast(errMsg(e), true); }
   }
@@ -775,8 +812,11 @@
     const btn = h('button', { class: 'pill cta' }, sparkle(), imp ? 'Importuj' : 'Utwórz konto Falcon');
     btn.onclick = async () => {
       busy(btn, true, imp ? 'Importowanie…' : 'Generowanie klucza…');
+      const pv = pw.value, lv = label.value, phv = imp ? phrase.value : null;
       try {
-        const r = await call('add_account', { password: pw.value, label: label.value, phrase: imp ? phrase.value : null, passphrase: null });
+        const variant = imp ? await chooseVariant(phv) : null;
+        if (variant === undefined) { busy(btn, false); return; }
+        const r = await call('add_account', { password: pv, label: lv, phrase: phv, passphrase: null, variant });
         wipe(pw, phrase);
         S.accounts = r.accounts;
         S.cur = r.accounts[r.accounts.length - 1].id;
@@ -787,7 +827,7 @@
     };
     sheet(h('h2', { class: 'title', text: imp ? 'Importuj konto' : 'Nowe konto Falcon' }),
       h('label', { class: 'f', text: 'Nazwa' }), label,
-      imp ? [h('label', { class: 'f', text: 'Fraza' }), phrase] : h('p', { class: 'lead', style: 'margin-top:10px', text: 'Każde konto Falcon ma własną frazę 24 słów – zapiszesz ją w następnym kroku.' }),
+      imp ? [h('label', { class: 'f', text: 'Fraza' }), phrase] : h('p', { class: 'lead', style: 'margin-top:10px', text: 'Każde konto Falcon ma własną frazę 25 słów (zgodną z Pera) – zapiszesz ją w następnym kroku.' }),
       h('label', { class: 'f', text: 'Hasło' }), pw, btn);
   }
 
@@ -811,10 +851,314 @@
     sheet(h('h2', { class: 'title', text: 'Zmień hasło' }), h('label', { class: 'f', text: 'Obecne' }), o, h('label', { class: 'f', text: 'Nowe' }), n1, h('label', { class: 'f', text: 'Powtórz' }), n2, msg, btn);
   }
 
+  // ---------- wymiana (swap) ----------
+  function swapScreen() {
+    const a = cur();
+    const i = S.info || {};
+    const tokens = [{ id: 0, name: 'ALGO', bal: i.spendable }, { id: 31566704, name: 'USDC', bal: i.usdc_opted_in ? i.usdc : null }]
+      .concat((i.others || []).map((o) => ({ id: o.id, name: o.name, bal: o.amount })));
+    let from = 0, to = 31566704, slip = 1;
+    const sel = (cur, onPick, allowCustom) => {
+      const box = h('div', { class: 'chips', style: 'margin-top:6px' });
+      const draw = () => box.replaceChildren(...[...tokens.map((t) => h('button', { class: 'pill sm ' + (t.id === cur() ? 'dark' : 'line'), onclick: () => { onPick(t.id); draw(); upd(); } }, t.name)),
+        allowCustom ? h('button', { class: 'pill sm line', onclick: () => {
+          const inp = h('input', { class: 'inp tnum', inputmode: 'numeric', placeholder: 'np. 386192725' });
+          sheet(h('h2', { class: 'title', text: 'Inny token' }), h('p', { class: 'lead', text: 'Podaj numer tokena (ASA ID) z eksploratora Algorand. Sprawdź go – istnieją fałszywe tokeny o tych samych nazwach.' }), inp,
+            h('button', { class: 'pill cta', onclick: async () => {
+              const v = inp.value.trim();
+              if (!/^\d+$/.test(v)) return toast('Podaj sam numer', true);
+              try { const m = await call('asset_info', { id: Number(v) }); tokens.push({ id: m.id, name: m.name + ' #' + m.id, bal: null }); closeSheet(); onPick(m.id); draw(); upd(); } catch (e) { toast(errMsg(e), true); }
+            } }, sparkle(), 'Dodaj'));
+        } }, icon('plus'), 'ASA') : null].filter(Boolean));
+      draw();
+      return box;
+    };
+    const amount = h('input', { class: 'inp tnum', inputmode: 'decimal', placeholder: '0.00', autocomplete: 'off' });
+    const balNote = h('div', { class: 'field-msg muted' });
+    const upd = () => { const t = tokens.find((x) => x.id === from); balNote.textContent = t && t.bal ? `Dostępne: ${t.bal} ${t.name}` : ''; quoteBox.replaceChildren(); cta.classList.add('hidden'); getBtn.classList.remove('hidden'); };
+    const slipBox = h('div', { class: 'chips' });
+    const drawSlip = () => slipBox.replaceChildren(...[0.5, 1, 2, 5].map((v) => h('button', { class: 'pill sm ' + (v === slip ? 'dark' : 'line'), onclick: () => { slip = v; drawSlip(); upd(); } }, v + '%')));
+    drawSlip();
+    const quoteBox = h('div', {});
+    let q = null;
+    const getBtn = h('button', { class: 'pill dark block' }, 'Pobierz wycenę');
+    const cta = h('button', { class: 'pill cta hidden' }, sparkle(), 'Przejrzyj wymianę');
+    getBtn.onclick = async () => {
+      busy(getBtn, true, 'Szukam najlepszej trasy…');
+      try {
+        q = await call('swap_quote', { id: a.id, from, to, amount: amount.value, slippage: slip });
+        busy(getBtn, false);
+        getBtn.classList.add('hidden');
+        quoteBox.replaceChildren(h('section', { class: 'hero', style: 'margin-top:12px' },
+          h('div', { class: 'cap', text: 'Otrzymasz ok.' }),
+          h('div', { class: 'big tnum' }, q.to.amount, h('small', { text: q.to.name })),
+          h('div', { class: 'sub' }, 'za ', h('b', { text: `${q.from.amount} ${q.from.name}` }), ' · minimum ', h('b', { text: `${q.to.min} ${q.to.name}` }))),
+          h('section', { class: 'panel' },
+            kv('Wpływ na cenę', q.impact != null ? (Number(q.impact) * (Math.abs(q.impact) < 1 ? 100 : 1)).toFixed(2) + '%' : '—', q.impact != null && Math.abs(q.impact) > 0.05 ? 'accent' : ''),
+            kv('Wartość', q.usd_in != null ? `$${Number(q.usd_in).toFixed(2)} → $${Number(q.usd_out).toFixed(2)}` : '—'),
+            kv('Trasa', (q.route || []).join(', ') || '—'),
+            kv('Podpis', q.signature),
+            q.opt_in ? h('div', { class: 'chips' }, h('span', { class: 'chip warn' }, icon('alert'), `Włączenie ${q.to.name} (+0.1 ALGO rezerwy)`)) : null),
+          h('p', { class: 'note', text: 'Wycena ważna ok. 60 s. Agregator: Haystack Router (Tinyman, Pact, Folks i in.).' }));
+        cta.classList.remove('hidden');
+      } catch (e) { busy(getBtn, false); toast(errMsg(e), true); }
+    };
+    cta.onclick = async () => {
+      busy(cta, true, 'Buduję i symuluję transakcje…');
+      try {
+        const r = await call('swap_prepare', { quoteId: q.quote_id });
+        busy(cta, false);
+        go(extReview, { kind: 'swap', title: `Wymiana ${q.from.name} → ${q.to.name}`, headline: `${q.to.amount} ${q.to.name}`, sub: `za ${q.from.amount} ${q.from.name}`, review: r });
+      } catch (e) { busy(cta, false); toast(errMsg(e), true); upd(); }
+    };
+    amount.oninput = upd;
+    add(header('Wymień'),
+      h('section', { class: 'panel', style: 'margin-top:0' }, h('h2', { text: 'Sprzedajesz' }), sel(() => from, (v) => { from = v; if (to === v) to = v === 0 ? 31566704 : 0; }, false),
+        h('label', { class: 'f', text: 'Kwota' }), amount, balNote),
+      h('section', { class: 'panel' }, h('h2', { text: 'Kupujesz' }), sel(() => to, (v) => { to = v; if (from === v) from = v === 0 ? 31566704 : 0; }, true)),
+      h('section', { class: 'panel' }, h('h2', { text: 'Maksymalny poślizg ceny' }), slipBox),
+      getBtn, quoteBox, cta);
+    upd();
+  }
+
+  /** Przegląd grupy transakcji z zewnątrz (swap / dApp) – skutki liczone przez rdzeń. */
+  function extReview(o) {
+    const r = o.review;
+    const pw = h('input', { class: 'inp', type: 'password', autocomplete: 'off', placeholder: 'Hasło portfela' });
+    const blocked = (r.blockers || []).length > 0 || !!r.sim_failure;
+    const btn = h('button', { class: 'pill cta', disabled: blocked || undefined }, sparkle(), o.kind === 'swap' ? 'Podpisz i wymień' : 'Podpisz');
+    btn.onclick = async () => {
+      if (!pw.value) return pw.focus();
+      busy(btn, true, 'Podpisywanie…');
+      const p = pw.value; wipe(pw);
+      try {
+        if (o.kind === 'swap') {
+          const res = await call('swap_confirm', { draftId: r.draft_id, password: p });
+          S.info = null;
+          reset(sent, res, { amount: o.headline, asset: '', title: o.title });
+        } else {
+          await call('wc_sign', { id: r.id, password: p });
+          closeSheet();
+          toast('Podpisano i odesłano do ' + (r.peer || 'dAppa'));
+          if (o.onDone) o.onDone();
+        }
+      } catch (e) { busy(btn, false); toast(errMsg(e), true); }
+    };
+    pw.onkeydown = (e) => { if (e.key === 'Enter') btn.click(); };
+    const body = [
+      h('section', { class: 'hero' },
+        h('div', { class: 'cap', text: o.kind === 'swap' ? 'Wymiana' : `${r.peer || 'dApp'} · ${r.url || ''}` }),
+        h('div', { class: 'big tnum', text: o.headline }),
+        h('div', { class: 'sub', text: o.sub })),
+      h('section', { class: 'panel' }, h('h2', { text: 'Wychodzi z Twojego konta' }),
+        ...(r.out || []).map(([n, v]) => kv(n, v)),
+        kv('Opłaty sieci', (r.fees || '0') + ' ALGO'),
+        r.signature ? kv('Podpis', r.signature) : null),
+      h('section', { class: 'panel' }, h('h2', {}, 'Transakcje', h('span', { class: 'muted', style: 'font-size:11px', text: String((r.lines || []).length) })),
+        ...(r.lines || []).map((l) => h('div', { class: 'row-item' },
+          h('div', { class: 'ic' + (l.sign ? ' dark' : '') }, icon(l.sign ? 'key' : 'link')),
+          h('div', { class: 'tx' }, h('small', { text: (l.sign ? 'Podpisujesz · ' : 'Podpisuje ktoś inny · ') + l.detail }), h('b', { text: l.title })),
+          l.flags.length ? h('span', { class: 'chip warn', text: l.flags.join(' ') }) : null))),
+      (r.warnings || []).length || (r.blockers || []).length || r.sim_failure || r.fee_short ? h('div', { class: 'chips', style: 'margin-top:10px' },
+        ...(r.blockers || []).map((w) => h('span', { class: 'chip warn', style: 'white-space:normal;line-height:1.4' }, icon('x'), w)),
+        r.sim_failure ? h('span', { class: 'chip warn', style: 'white-space:normal;line-height:1.4' }, icon('alert'), 'Symulacja: ' + r.sim_failure) : null,
+        r.fee_short ? h('span', { class: 'chip warn', style: 'white-space:normal;line-height:1.4' }, icon('alert'), `dApp ustawił za niską opłatę dla podpisu Falcon (brakuje ${r.fee_short} ALGO) – sieć odrzuci tę grupę`) : null,
+        ...(r.warnings || []).map((w) => h('span', { class: 'chip warn', style: 'white-space:normal;line-height:1.4' }, icon('alert'), w))) : null,
+      h('label', { class: 'f', text: 'Hasło (odszyfrowuje klucz tylko na czas podpisu)' }), pw, btn,
+    ];
+    if (o.kind === 'swap') {
+      add(header(o.title), ...body, h('p', { class: 'note c', text: 'Skutki policzone z samych transakcji i sprawdzone symulacją na węźle.' }));
+    } else {
+      sheet(h('h2', { class: 'title', text: 'Prośba o podpis' }), ...body,
+        h('button', { class: 'pill line block', onclick: async () => { await invoke('wc_decline', { id: r.id }).catch(() => {}); closeSheet(); toast('Odrzucono'); if (o.onDone) o.onDone(); } }, 'Odrzuć'));
+    }
+  }
+
+  // ---------- dAppy (WalletConnect) ----------
+  function dapps() {
+    const uri = h('input', { class: 'inp mono', placeholder: 'wc:…@2?relay-protocol=irn&symKey=…', autocomplete: 'off', spellcheck: 'false' });
+    const status = h('span', { class: 'muted', style: 'font-size:11px', text: '' });
+    const list = h('div', {}, h('div', { class: 'empty', text: '…' }));
+    const btn = h('button', { class: 'pill cta' }, sparkle(), 'Połącz');
+    btn.onclick = async () => {
+      busy(btn, true, 'Łączenie z dAppem…');
+      try { await call('wc_pair', { uri: uri.value }); wipe(uri); toast('Czekam na propozycję dAppa…'); } catch (e) { toast(errMsg(e), true); }
+      busy(btn, false);
+    };
+    const paste = h('button', { class: 'pill dark sm' }, 'Wklej');
+    paste.onclick = async () => { try { uri.value = (await navigator.clipboard.readText()).trim(); } catch (_) { toast('Wklej link ręcznie (Ctrl+V)', true); } };
+    const refresh = async () => {
+      try {
+        const r = await call('wc_poll');
+        status.textContent = r.status;
+        list.replaceChildren(...(r.sessions.length ? r.sessions.map((x) => h('div', { class: 'row-item' },
+          h('div', { class: 'ic dark' }, icon('link')),
+          h('div', { class: 'tx' }, h('b', { text: x.peer_name }), h('small', { text: (x.peer_url || '') + ' · ' + x.accounts.map(short).join(', ') })),
+          h('button', { class: 'pill line sm', onclick: async () => { await call('wc_disconnect', { topic: x.topic }); refresh(); } }, 'Rozłącz'))) : [h('div', { class: 'empty', text: 'Brak połączonych dAppów' })]));
+      } catch (_) {}
+    };
+    add(header('dAppy', { noBack: true }),
+      h('section', { class: 'hero' },
+        h('div', { class: 'cap' }, icon('link'), 'WalletConnect v2 · Algorand MainNet'),
+        h('div', { class: 'big', text: 'Połącz z dAppem' }),
+        h('div', { class: 'sub', text: 'Na stronie dAppa (Tinyman, Folks Finance…) wybierz WalletConnect, skopiuj link „wc:…” i wklej poniżej. Każdy podpis zatwierdzasz hasłem.' })),
+      h('label', { class: 'f', text: 'Link WalletConnect' }), h('div', { class: 'inp-wrap', style: 'position:relative' }, uri, h('span', { style: 'position:absolute;right:6px;top:8px' }, paste)), btn,
+      h('section', { class: 'panel' }, h('h2', {}, 'Połączone', status), list),
+      h('p', { class: 'note', text: 'Bastion blokuje transakcje dAppów zmieniające klucz konta (rekey) lub zamykające konto, sprawdza spójność grupy i symuluje ją na węźle przed podpisem.' }));
+    refresh();
+    S._dappsRefresh = refresh;
+  }
+  dapps.nav = true;
+
+  // globalny podgląd próśb dAppów
+  let wcBusy = false;
+  async function wcTick() {
+    if (!S.status || !S.status.unlocked || sheetOpen() || wcBusy || !T && !window.__BASTION_MOCK__) return;
+    wcBusy = true;
+    try {
+      const r = await invoke('wc_poll');
+      if (r.proposals.length) proposalSheet(r.proposals[0]);
+      else if (r.requests.length) await requestSheet(r.requests[0]);
+    } catch (_) {}
+    wcBusy = false;
+  }
+  setInterval(wcTick, 2000);
+
+  function proposalSheet(p) {
+    const picked = new Set([S.cur]);
+    const rows = S.accounts.map((a) => {
+      const row = h('div', { class: 'opt' + (picked.has(a.id) ? ' sel' : ''), onclick: () => { picked.has(a.id) ? picked.delete(a.id) : picked.add(a.id); row.classList.toggle('sel'); } },
+        h('span', { class: 'radio' }), h('div', { class: 'nm' }, h('b', { text: a.label }), h('small', { text: short(a.address) })));
+      return row;
+    });
+    sheet(h('h2', { class: 'title', text: p.name }),
+      h('p', { class: 'lead', text: p.url }),
+      p.description ? h('p', { class: 'note', text: p.description }) : null,
+      p.unsupported ? h('div', { class: 'chips' }, h('span', { class: 'chip warn', style: 'white-space:normal' }, icon('alert'), p.unsupported)) : h('section', { class: 'panel' }, h('h2', { text: 'Udostępnij konta' }), ...rows),
+      h('p', { class: 'note', text: 'dApp zobaczy tylko adresy. Każdą transakcję zatwierdzasz osobno hasłem.' }),
+      p.unsupported ? null : h('button', { class: 'pill cta', onclick: async (e) => {
+        busy(e.currentTarget, true, 'Łączenie…');
+        try { await call('wc_approve', { id: p.id, accountIds: [...picked] }); closeSheet(); toast('Połączono z ' + p.name); if (S._dappsRefresh) setTimeout(S._dappsRefresh, 800); } catch (err) { busy(e.currentTarget, false); toast(errMsg(err), true); }
+      } }, sparkle(), 'Połącz'),
+      h('button', { class: 'pill line block', onclick: async () => { await invoke('wc_reject', { id: p.id }).catch(() => {}); closeSheet(); } }, 'Odrzuć'));
+  }
+
+  async function requestSheet(q) {
+    const r = await call('wc_review', { id: q.id });
+    if (r.error) {
+      sheet(h('h2', { class: 'title', text: 'Prośba od ' + r.peer }), h('div', { class: 'chips' }, h('span', { class: 'chip warn', style: 'white-space:normal;line-height:1.4' }, icon('x'), r.error)),
+        h('button', { class: 'pill dark block', onclick: async () => { await invoke('wc_decline', { id: q.id }).catch(() => {}); closeSheet(); } }, 'Odrzuć prośbę'));
+      return;
+    }
+    extReview({ kind: 'wc', headline: `${r.sign_count} z ${r.count}`, sub: 'transakcji do podpisu' + (r.falcon ? ' · Falcon-1024' : ''), review: r });
+  }
+
+  // ---------- szybkie odblokowanie ----------
+  function pinPad(onDone, opts = {}) {
+    let v = '';
+    const dots = h('div', { style: 'display:flex;gap:14px;justify-content:center;margin:22px 0 18px' });
+    const draw = () => dots.replaceChildren(...Array.from({ length: 6 }, (_, i) => h('i', { style: `width:14px;height:14px;border-radius:50%;display:block;${i < v.length ? 'background:var(--ink-900)' : 'border:1.5px solid var(--gray-400)'}` })));
+    draw();
+    const press = (k) => {
+      if (k === 'del') v = v.slice(0, -1);
+      else if (v.length < 6) v += k;
+      draw();
+      if (v.length === 6) { const x = v; v = ''; setTimeout(draw, 150); onDone(x); }
+    };
+    const key = (k, content) => h('button', { class: 'tile', style: 'height:56px;justify-content:center;align-items:center;font:600 20px var(--font);background:var(--gray-100)', onclick: () => (k === 'bio' ? opts.onBio && opts.onBio() : press(k)) }, content);
+    const grid = h('div', { style: 'display:grid;grid-template-columns:repeat(3,1fr);gap:10px' },
+      ...'123456789'.split('').map((d) => key(d, d)),
+      opts.onBio ? key('bio', icon('finger')) : h('span', {}), key('0', '0'), key('del', icon('del')));
+    return h('div', {}, dots, grid);
+  }
+
+  async function unlockQuick(q) {
+    const msg = h('div', { class: 'field-msg bad', style: 'text-align:center' });
+    const doBio = async () => {
+      try { S.accounts = await call('unlock_bio'); afterUnlock(); } catch (e) { const m = errMsg(e); msg.textContent = m === 'Anulowano' ? '' : m; }
+    };
+    const pad = pinPad(async (pin) => {
+      msg.textContent = 'Sprawdzanie…';
+      msg.className = 'field-msg muted';
+      try { S.accounts = await call('unlock_pin', { pin }); afterUnlock(); } catch (e) { msg.className = 'field-msg bad'; msg.textContent = errMsg(e); }
+    }, { onBio: q.bio ? doBio : null });
+    add(h('div', { class: 'welcome' },
+      h('div', {},
+        h('div', { class: 'logo' }, logoSvg()),
+        h('h2', { class: 'title', text: 'Odblokuj portfel' }),
+        h('p', { class: 'lead', text: q.pin ? 'Wpisz PIN' + (q.bio ? ' albo użyj odcisku palca' : '') + '. Do podpisu transakcji potrzebne będzie hasło.' : 'Użyj odcisku palca.' }),
+        q.pin ? pad : h('button', { class: 'pill cta', onclick: doBio }, icon('finger'), 'Odcisk palca'), msg),
+      h('button', { class: 'pill line block', onclick: () => { S.forcePassword = true; reset(unlockScreen); } }, 'Użyj hasła')));
+    if (q.bio) setTimeout(doBio, 300);
+  }
+  function afterUnlock() {
+    S.status.unlocked = true;
+    if (!S.accounts.find((a) => a.id === S.cur)) S.cur = S.accounts[0] && S.accounts[0].id;
+    S.tab = 'wallet';
+    reset(home);
+  }
+
+  function quickPanel() {
+    const box = h('div', {}, h('div', { class: 'center' }, h('span', { class: 'spin dk' })));
+    const draw = async () => {
+      let q;
+      try { q = await call('quick_status'); } catch (_) { return; }
+      if (!q.available) { box.replaceChildren(h('p', { class: 'note', style: 'margin:0', text: 'PIN i odcisk palca działają na Androidzie (sprzętowy Keystore). Na Linuksie portfel odblokowujesz hasłem.' })); return; }
+      box.replaceChildren(
+        h('div', { class: 'row-item' }, h('div', { class: 'ic' + (q.pin ? ' dark' : '') }, icon('key')),
+          h('div', { class: 'tx' }, h('b', { text: 'PIN 6 cyfr' }), h('small', { text: q.pin ? `Włączony · limit 5 prób` : 'Wyłączony' })),
+          h('button', { class: 'pill sm ' + (q.pin ? 'line' : 'dark'), onclick: async () => {
+            if (q.pin) { await call('quick_remove_pin'); draw(); return; }
+            const p = await promptPassword('Włącz PIN', 'PIN odblokowuje portfel (widok kont). Podpis transakcji nadal wymaga hasła.', 'Dalej');
+            if (!p) return;
+            let first = null;
+            const msg = h('div', { class: 'field-msg bad', style: 'text-align:center' });
+            const title = h('p', { class: 'lead', style: 'text-align:center', text: 'Wpisz nowy PIN' });
+            sheet(h('h2', { class: 'title', text: 'Nowy PIN' }), title, pinPad(async (pin) => {
+              if (!first) { first = pin; title.textContent = 'Powtórz PIN'; msg.textContent = ''; return; }
+              if (pin !== first) { first = null; title.textContent = 'Wpisz nowy PIN'; msg.textContent = 'PIN-y się różnią'; return; }
+              msg.className = 'field-msg muted'; msg.textContent = 'Zapisywanie…';
+              try { await call('quick_set_pin', { password: p, pin }); closeSheet(); toast('PIN włączony'); draw(); } catch (e) { first = null; title.textContent = 'Wpisz nowy PIN'; msg.className = 'field-msg bad'; msg.textContent = errMsg(e); }
+            }), msg);
+          } }, q.pin ? 'Wyłącz' : 'Włącz')),
+        h('div', { class: 'row-item' }, h('div', { class: 'ic' + (q.bio ? ' dark' : '') }, icon('finger')),
+          h('div', { class: 'tx' }, h('b', { text: 'Odcisk palca' }), h('small', { text: !q.bio_hw ? 'Brak biometrii klasy STRONG' : q.bio ? 'Włączony' : 'Wyłączony' })),
+          q.bio_hw || q.bio ? h('button', { class: 'pill sm ' + (q.bio ? 'line' : 'dark'), onclick: async () => {
+            if (q.bio) { await call('quick_remove_bio'); draw(); return; }
+            const p = await promptPassword('Włącz odcisk palca', 'Odcisk odblokowuje portfel (widok kont). Podpis transakcji nadal wymaga hasła.', 'Dalej');
+            if (!p) return;
+            try { await call('quick_set_bio', { password: p }); toast('Odcisk palca włączony'); draw(); } catch (e) { toast(errMsg(e), true); }
+          } }, q.bio ? 'Wyłącz' : 'Włącz') : null),
+        h('p', { class: 'note', text: 'Po 5 błędnych PIN-ach PIN jest kasowany. Dodanie nowego odcisku w telefonie wyłącza odblokowanie odciskiem.' }));
+    };
+    draw();
+    return box;
+  }
+
+  // ---------- import: wybór typu konta dla frazy 25 słów ----------
+  async function chooseVariant(phrase) {
+    const words = phrase.trim().split(/\s+/).filter(Boolean);
+    if (words.length !== 25) return null;
+    const pv = await call('import_preview', { phrase });
+    return new Promise((resolve) => {
+      const opt = (variant, title, a, note) => h('div', { class: 'opt', onclick: () => { closeSheet(); resolve(variant); } },
+        h('span', { class: 'radio' }), h('div', { class: 'nm' }, h('b', { text: title }), h('small', { text: short(a.address) + (note ? ' · ' + note : '') })),
+        h('div', { class: 'val tnum', text: a.algo != null ? a.algo + ' ALGO' : 'puste' }));
+      sheet(h('h2', { class: 'title', text: 'Które konto?' }),
+        h('p', { class: 'lead', text: 'Fraza 25 słów daje dwa adresy: klasyczny (Ed25519, jak w starszych portfelach) i natywny Falcon (Algorand v5, jak w Pera).' }),
+        h('section', { class: 'panel' },
+          opt('ed25519', 'Klasyczne konto', pv.ed, pv.ed.auth ? 'przekluczone' : ''),
+          opt('pq', 'Natywne konto Falcon', pv.pq, '')),
+        h('button', { class: 'pill line block', onclick: () => { closeSheet(); resolve(undefined); } }, 'Anuluj'));
+    });
+  }
+
   // ---------- start ----------
   function render() {
     if (!S.status.has_vault) return reset(welcome);
-    if (!S.status.unlocked) return reset(unlockScreen);
+    if (!S.status.unlocked) {
+      return invoke('quick_status').then((q) => { S.quick = q; reset(unlockScreen); }).catch(() => reset(unlockScreen));
+    }
     S.tab = 'wallet';
     reset(home);
   }

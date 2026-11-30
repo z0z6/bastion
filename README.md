@@ -1,16 +1,21 @@
 # Bastion – kwantoodporny portfel ALGO i USDC
 
-Portfel Algorand **MainNet** (ALGO + USDC, ASA `31566704`) na **Androida** (APK) i **Linuksa** (AppImage, .deb).
-Konta są chronione podpisem post-kwantowym **Falcon-1024**, weryfikowanym przez samą sieć Algorand
-(opcode `falcon_verify`, AVM v12). Interfejs: motyw „Orange”.
+Portfel Algorand **MainNet** (ALGO, USDC – ASA `31566704` – i inne tokeny) na **Androida** (APK) i **Linuksa**
+(AppImage, .deb). Konta są chronione podpisem post-kwantowym **Falcon-1024** – natywnie w protokole
+Algorand od v5.0.0 (sierpień 2026). Interfejs: motyw „Orange”.
+
+**Funkcje (1.1):** natywne konta Falcon (fraza 25 słów zgodna z Pera), przejście starych kont na Falcon
+bez zmiany adresu (rekey), swapy tokenów (Haystack Router: Tinyman, Pact, Folks…), połączenia z dAppami
+przez WalletConnect v2, szybkie odblokowanie PIN-em i odciskiem palca (Android).
 
 ## Co tu jest kwantowo-odporne (i co nie)
 
 | Warstwa | Mechanizm | Odporność kwantowa |
 |---|---|---|
-| Autoryzacja wydatków na łańcuchu | **Falcon-1024** (deterministyczny, NIST poziom 5) w koncie LogicSig | ✔ – sieć odrzuci transakcję bez podpisu Falcon |
-| Adres konta Falcon | dobierany tak, by **nie był punktem krzywej Ed25519** | ✔ – nie istnieje żaden klucz Ed25519 do tego adresu |
-| Stare konta Ed25519 (Pera/Defly) | import 25 słów + **rekey na Falcon** (adres się nie zmienia) | ✔ po rekey; ✘ przed rekey |
+| Autoryzacja wydatków na łańcuchu | **Falcon-1024** natywny (schemat `f1`, go-algorand v5) | ✔ – sieć odrzuci transakcję bez podpisu Falcon |
+| Adres konta Falcon | `SHA512/256("PQA"‖"f1"‖salt‖pk)`, salt dobrany tak, by adres **nie był punktem Ed25519** | ✔ – nie istnieje żaden klucz Ed25519 do tego adresu |
+| Stare konta Ed25519 (Pera/Defly) | import 25 słów + **rekey na klucz Falcon z tej samej frazy** (adres się nie zmienia) | ✔ po rekey; ✘ przed rekey |
+| Konta Falcon LogicSig z wersji 1.0 | rekey na natywny Falcon (nowa fraza 25 słów) | ✔ |
 | Sejf z kluczami | Argon2id → HKDF-SHA3-512 → **AES-256-GCM-SIV + XChaCha20-Poly1305** (kaskada) + commitment HMAC-SHA3-256 | ✔ – klucze 256-bit (Grover ⇒ ≥128 bit) |
 | Połączenia z węzłem | TLS 1.3, wymiana kluczy **X25519MLKEM768** (ML-KEM, FIPS 203) preferowana | ✔ przy serwerze z ML-KEM, inaczej klasyczne X25519 |
 | Konsensus Algorand (VRF, podpisy uczestnictwa) | poza kontrolą portfela | wg [roadmapy Algorand](https://algorand.co/blog/algorand-targets-broad-quantum-resilience-by-2027) |
@@ -19,6 +24,13 @@ Szyfrowanie symetryczne z 256-bitowym kluczem jest już kwantowo-odporne – ML-
 tam, gdzie jest wymiana klucza (TLS), i tam go używamy.
 
 ## Zgodność i weryfikacja
+
+* Natywne konta Falcon: wyprowadzenie klucza `SHA512/256("PQK"‖"f1"‖entropia)` z frazy 25 słów jak `algokey`
+  i algosdk 3.9 (`pq25WordMnemonicToSeed`) – wektor z go-algorand (`ZEJ4BLG3…`) i podpisane transakcje
+  porównywane **bajt w bajt** z algosdk (`tests/xcheck_js/pq.mjs`).
+* WalletConnect: klucze sesji, koperty ChaCha20-Poly1305 i JWT relaya porównywane z `@walletconnect/utils`
+  i `@walletconnect/relay-auth`; pełny przebieg (parowanie → sesja → `algo_signTxn` → odpowiedź) testowany
+  z oficjalnym `@walletconnect/sign-client` przez lokalny relay (`tests/xcheck_js/dapp.mjs`).
 
 * Format konta Falcon jest **identyczny** z narzędziem Algorand Foundation
   [`falcon-signatures`](https://github.com/algorandfoundation/falcon-signatures): ten sam program TEAL,
@@ -55,6 +67,21 @@ Ochrona przed słabościami systemu:
 | Zgadywanie hasła w aplikacji | wykładnicza blokada po 3 błędach | jw. |
 | Auto-blokada | 5 min bezczynności, 60 s w tle | jw. |
 
+### dAppy i swapy
+* Transakcje od dAppów i routera swapów są **dekodowane i oceniane przez portfel**: wyświetlane są skutki
+  policzone z samych transakcji (co wychodzi z konta), a nie opis od dAppa.
+* Blokowane: zmiana klucza konta (`rekey`), zamknięcie konta (`close`), transakcje spoza MainNet,
+  niekanoniczne kodowanie, niepełne/niespójne grupy (ARC-1/ARC-25), cudze konta.
+* Przed podpisem grupa jest **symulowana na węźle** (`/v2/transactions/simulate`) – wykrywa błędy i zbyt
+  niską opłatę za podpis Falcon (3 jednostki opłaty minimalnej).
+* Każdy podpis wymaga hasła; PIN/odcisk tylko odblokowują widok.
+
+### PIN i odcisk palca (Android)
+* PIN 6 cyfr: Argon2id(PIN) + sekret z Android Keystore → nie da się go zgadywać poza telefonem;
+  po 5 błędach slot PIN jest kasowany. Trywialne PIN-y (000000, 123456…) są odrzucane.
+* Odcisk: klucz Keystore wymagający biometrii klasy STRONG, unieważniany po dodaniu nowego odcisku.
+* Odblokowanie pokazuje tylko listę kont – do podpisu nadal potrzebne jest pełne hasło.
+
 **Ograniczenia (uczciwie):** żaden portfel programowy nie obroni się przed systemem z rootem/keyloggerem
 działającym z uprawnieniami jądra; do dużych kwot używaj urządzenia przeznaczonego tylko do portfela.
 Kod nie przeszedł zewnętrznego audytu.
@@ -74,7 +101,13 @@ z sumami SHA-256 i atestacją pochodzenia (SLSA). Stały klucz podpisu APK: sekr
 
 ## Opłaty
 
-Transakcja z konta Falcon to grupa 4 transakcji (podpis Falcon ~1,2 KB + program 1,8 KB nie mieści się
-w limicie 1000 B jednej transakcji). Opłata: **0.004 ALGO** zamiast 0.001.
+Natywny podpis Falcon kosztuje **3 jednostki** opłaty minimalnej: zwykły przelew **0.003 ALGO**.
+Starsze konta LogicSig: 0.004 ALGO (grupa 4 transakcji).
+
+## WalletConnect – konfiguracja
+
+Relay WalletConnect wymaga bezpłatnego **Project ID**: załóż konto w Reown Cloud, utwórz projekt typu
+„Wallet” i wpisz ID w Ustawieniach → WalletConnect. Połączenie: w dAppie wybierz WalletConnect, skopiuj
+link `wc:…` i wklej go w zakładce dAppy.
 
 Licencja: MIT. Falcon (C): MIT, © Falcon Project / Algorand. Font Inter: OFL.
