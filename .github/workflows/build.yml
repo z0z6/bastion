@@ -45,6 +45,19 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf file libfuse2
       - run: npm ci
+      - name: Wtyczka GStreamer Tauri (pobranie z ponawianiem i kontrolą SHA-256)
+        # bundler pobiera ją sam, ale bez ponawiania – chwilowy błąd CDN GitHuba
+        # („jwt:expired”) kończy się „hash mismatch”. Plik w cache jest używany, jeśli hash się zgadza.
+        run: |
+          D="$HOME/.cache/tauri/gstreamer-1.0/x86_64"; mkdir -p "$D"; F="$D/libgsttauriasset.so"
+          URL=https://github.com/tauri-apps/tauri-gstreamer-plugin/releases/download/gst-plugin-tauri-v0.0.2/libgsttauriasset-x86_64.so
+          SHA=7e94585bd146e20022df4fee574f10967840bae9ded3b5099a13b182cdb0d2f8
+          for i in 1 2 3 4 5 6; do
+            curl -sSL --retry 3 "$URL" -o "$F" || true
+            if echo "$SHA  $F" | sha256sum -c - ; then exit 0; fi
+            echo "Próba $i nieudana – ponawiam"; sleep $((i * 15))
+          done
+          echo "::error::Nie udało się pobrać wtyczki GStreamer z GitHuba"; exit 1
       - run: npx tauri build --bundles deb,appimage
       - name: Zbierz artefakty
         run: |
@@ -98,6 +111,7 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
           BT=$ANDROID_SDK_ROOT/build-tools/35.0.0
+          VER=$(node -p "require('./package.json').version")
           IN=$(find src-tauri/gen/android/app/build/outputs/apk -name '*release*unsigned*.apk' -o -name '*-release.apk' | head -1)
           echo "APK: $IN"
           if [ -n "$KS_B64" ]; then
@@ -111,8 +125,8 @@ jobs:
           mkdir -p out
           $BT/zipalign -p -f 4 "$IN" aligned.apk
           $BT/apksigner sign --ks ks.jks --ks-pass "pass:$KS_PASS" --ks-key-alias "$KEY_ALIAS" \
-            --v2-signing-enabled true --v3-signing-enabled true --out out/Bastion-1.0.0-android.apk aligned.apk
-          $BT/apksigner verify --print-certs out/Bastion-1.0.0-android.apk
+            --v2-signing-enabled true --v3-signing-enabled true --out "out/Bastion-$VER-android.apk" aligned.apk
+          $BT/apksigner verify --print-certs "out/Bastion-$VER-android.apk"
           rm -f ks.jks aligned.apk
           cd out && sha256sum * > SHA256SUMS-android.txt && cat SHA256SUMS-android.txt
       - uses: actions/upload-artifact@v4
