@@ -26,9 +26,26 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf
-      - name: Testy kryptografii (KAT Falcon + porównanie z go-algorand-sdk)
+      - name: Testy kryptografii (KAT Falcon, go-algorand-sdk, PIN, WalletConnect)
         working-directory: src-tauri
-        run: cargo test --lib --release
+        run: cargo test --lib
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Weryfikacja krzyżowa z algosdk 3.9 i oficjalnym SDK WalletConnect
+        run: |
+          mkdir -p /tmp/xc && cd /tmp/xc && npm init -y > /dev/null
+          npm i algosdk@3.9.0 @walletconnect/utils @walletconnect/relay-auth @walletconnect/sign-client ws@8
+          cp "$GITHUB_WORKSPACE"/src-tauri/tests/xcheck_js/*.mjs .
+          node pq.mjs /tmp/bastion_pq_vectors.json
+          node wc.mjs /tmp/bastion_wc_vectors.json
+          node mock_relay.mjs > relay.log 2>&1 &
+          sleep 1
+          timeout 120 node dapp.mjs > dapp.log 2>&1 &
+          DAPP=$!
+          sleep 5
+          cd "$GITHUB_WORKSPACE/src-tauri"
+          BASTION_WC_RELAY=ws://127.0.0.1:8787 cargo test --lib e2e_mock_relay -- --ignored --nocapture
+          wait $DAPP; cat /tmp/xc/dapp.log
 
   linux:
     needs: test
