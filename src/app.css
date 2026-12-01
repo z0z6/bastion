@@ -215,3 +215,18 @@ p.lead{color:var(--gray-600);font-size:13px;line-height:1.55;margin:0 0 6px}
   body{background:var(--gray-100)}
   #app{background:#fff;min-height:calc(100vh - 32px);margin:16px auto;border-radius:32px}
 }
+
+/* ---------- motywy sieci: każda sieć ma własny akcent (reszta motywu bez zmian) ---------- */
+body.net-algo{--orange-500:#FF5B1F;--orange-600:#E84A12;--orange-100:#FFE1D3;--orange-50:#FFF2EB}
+body.net-xlm{--orange-500:#6B4CF5;--orange-600:#5636DF;--orange-100:#E1DAFE;--orange-50:#F3F0FF}
+body.net-xrp{--orange-500:#1F6BE5;--orange-600:#1756C0;--orange-100:#D5E4FC;--orange-50:#EEF4FF}
+body.net-hbar{--orange-500:#0E9B5C;--orange-600:#0A7F4B;--orange-100:#CDEEDD;--orange-50:#EAF7F0}
+.n-algo{--net:#FF5B1F}.n-xlm{--net:#6B4CF5}.n-xrp{--net:#1F6BE5}.n-hbar{--net:#0E9B5C}
+
+.netbar{display:flex;gap:6px;margin:0 0 10px;overflow-x:auto;scrollbar-width:none}
+.netbar::-webkit-scrollbar{display:none}
+.netbar .nb{flex:1 0 auto;height:34px;border-radius:var(--r-pill);border:1px solid var(--gray-200);background:#fff;color:var(--ink-900);font:600 12px var(--font);display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 12px;cursor:pointer}
+.netbar .nb i{width:8px;height:8px;border-radius:50%;background:var(--net);display:block}
+.netbar .nb.on{background:var(--ink-900);border-color:var(--ink-900);color:#fff}
+.row-item .ic.net-dot{background:var(--net);color:#fff}
+.acct-pill .dot{background:var(--orange-500)}

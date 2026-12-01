@@ -4,7 +4,20 @@
   const accts = [
     { id: 'a1', label: 'Konto główne', address: 'U4VQCVV4N47N6UUTYTODGC53XHTEITF32VE6M7W3PXP5U2RQ37YSTHGLZY', kind: 'falcon', falcon_address: 'U4VQCVV4N47N6UUTYTODGC53XHTEITF32VE6M7W3PXP5U2RQ37YSTHGLZY' },
     { id: 'a2', label: 'Stare konto Pera', address: 'UCNKL5D2M5MYAL7ZKX4NYLJKCSS4THJDX2L7QZASP74TQNCVUTYKTMWCMM', kind: 'ed25519', falcon_address: null },
+    { id: 'x1', label: 'Stellar', address: 'GDRXE2BQUC3AZNPVFSCEZ76NJ3WWL25FYFK6RGZGIEKWE4SOOHSUJUJ6', kind: 'xlm', chain: 'xlm', alg: 'ed' },
+    { id: 'r1', label: 'XRP', address: 'rHsMGQEkVNJmpGWs8XUBoTBiAAbwxZN5v3', kind: 'xrp', chain: 'xrp', alg: 'secp' },
+    { id: 'h1', label: 'Hedera', address: '0.0.302a300506032b6570032100…', kind: 'hbar', chain: 'hbar', alg: 'ed' },
   ];
+  const T = (key, code, name, verified, held, balance, warn) => ({ key, code, name, decimals: 7, verified, held, custom: !verified, balance: held ? balance : null, warn: warn || null });
+  const CI = {
+    x1: { chain: 'xlm', exists: true, balance: '1 523.4410000', spendable: '1 520.9410000', reserve: '2.5', protection: { state: 'single', can_rotate: true },
+      tokens: [T('USDC-GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN', 'USDC', 'USD Coin (Circle)', true, true, '310.25'), T('VELO-GDM4RQUQQUVSKQA7S6EM7XBZP3FCGH4Q7CL6TABQ7B2BEJ5ERARM2M5M', 'VELO', 'Velo', true, true, '12 000'),
+        T('SHX-GDSTRSHXHGJ7ZIVRBXEYE5Q74XUVCUSEKEBR7UCHEUUEK72N7I7KJ6JH', 'SHX', 'Stronghold', true, false), T('AQUA-GBNZILSTVQZ4R7IKQDGHYGY2QXL5QOFJYQMXPKWRRM5PAV7Y4M67AQUA', 'AQUA', 'Aquarius', true, false)] },
+    r1: { chain: 'xrp', exists: true, balance: '842.118', spendable: '840.718', reserve: '1.4', protection: { state: 'rotated', can_rotate: false },
+      tokens: [T('524C555344000000000000000000000000000000.rMxCKbEDwqr76QuheSUMdEGf4B9xJ8m5De', 'RLUSD', 'Ripple USD', true, true, '1250'), T('USD.rGm7WCVp9gb4jZHWTEtGUr4dd74z2XuWhE', 'USDC', 'USD Coin (Circle)', true, false)] },
+    h1: { chain: 'hbar', exists: true, hedera_id: '0.0.4242424', receive: '0.0.4242424-pwxqs', evm: '0x00000000000000000000000000000000040bbaf8', balance: '15 230.5', spendable: '15 230.49', protection: { state: 'single', can_rotate: true },
+      tokens: [T('0.0.834116', 'HBARX', 'Stader HBARX', true, true, '4 000'), T('0.0.456858', 'USDC', 'USD Coin (Circle)', true, true, '95.5'), T('0.0.731861', 'SAUCE', 'SaucerSwap', true, false)] },
+  };
   const words = 'abandon ability able about above absent absorb abstract absurd abuse access accident account accuse achieve acid acoustic acquire across act action actor actress actual'.split(' ');
   const R = {
     status: () => st,
@@ -33,10 +46,12 @@
     receive_qr: () => '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 29 29"><rect width="29" height="29" fill="#fff"/><path d="M4 4h7v7H4zM18 4h7v7h-7zM4 18h7v7H4zM13 4h2v2h-2zM13 8h3v3h-3zM14 14h3v2h-3zM18 14h2v4h-2zM21 19h4v2h-4zM13 19h3v6h-3zM18 22h2v3h-2z" fill="#111112"/></svg>',
     get_settings: () => ({ algod_url: '', algod_token: '', indexer_url: '', wc_project_id: '3f1c9a0b5e7d4c2a8b6f0e1d2c3b4a59', swap_api_key: '' }),
     quick_status: () => ({ available: true, pin: !!window.__MOCK_PIN__, bio: !!window.__MOCK_PIN__, bio_hw: true, pin_left: 5 }),
-    wc_poll: () => ({ status: 'połączony', proposals: window.__MOCK_PROP__ ? [{ id: 'p1', name: 'Tinyman', url: 'https://app.tinyman.org', description: 'Zdecentralizowana giełda AMM na Algorand', methods: ['algo_signTxn'], events: [], unsupported: null }] : [],
+    wc_poll: () => ({ status: 'połączony', proposals: window.__MOCK_PROP__ ? [{ id: 'p1', name: window.__MOCK_PROP__ === 2 ? 'SaucerSwap' : 'Tinyman', url: window.__MOCK_PROP__ === 2 ? 'https://www.saucerswap.finance' : 'https://app.tinyman.org', description: window.__MOCK_PROP__ === 2 ? 'DEX na Hedera' : 'Zdecentralizowana giełda AMM na Algorand', methods: ['algo_signTxn'], events: [], unsupported: null, namespaces: window.__MOCK_PROP__ === 2 ? [{ ns: 'hedera', chain: 'hedera:mainnet', methods: [], events: [] }, { ns: 'stellar', chain: 'stellar:pubnet', methods: [], events: [] }] : [{ ns: 'algorand', chain: 'algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73k', methods: [], events: [] }] }] : [],
       requests: window.__MOCK_REQ__ ? [{ id: 'r1', peer_name: 'Tinyman', peer_url: 'https://app.tinyman.org', method: 'algo_signTxn' }] : [],
-      sessions: [{ topic: 't1', peer_name: 'Folks Finance', peer_url: 'https://app.folks.finance', accounts: [accts[0].address], expiry: 0 }] }),
-    wc_review: () => ({ id: 'r1', peer: 'Tinyman', url: 'https://app.tinyman.org', count: 2, sign_count: 2, falcon: true,
+      sessions: [{ topic: 't1', peer_name: 'Folks Finance', peer_url: 'https://app.folks.finance', accounts: [accts[0].address], expiry: 0 }, { topic: 't2', peer_name: 'SaucerSwap', peer_url: 'https://www.saucerswap.finance', accounts: ['hedera:mainnet:0.0.4242424', 'stellar:pubnet:' + accts[2].address], expiry: 0 }] }),
+    wc_review: () => window.__MOCK_REQ__ === 2 ? ({ id: 'r1', peer: 'SaucerSwap', url: 'https://www.saucerswap.finance', chain: 'hedera:mainnet', method: 'hedera_signAndExecuteTransaction', submit: true, count: 1, sign_count: 1, account: 'Hedera', signature: 'Ed25519 · klucz adresu',
+      lines: [{ title: 'Hedera MainNet', detail: 'Sieć', sign: false, flags: [], info: true }, { title: 'Wywołanie kontraktu 0.0.3949434, funkcja 0x5ae401dc', detail: 'operacja 1', sign: true, flags: [], info: false }, { title: '3000000', detail: 'Limit gazu', sign: false, flags: [], info: true }, { title: '250 HBAR', detail: 'Wysyłasz do kontraktu', sign: false, flags: [], info: true }],
+      out: [['HBAR', '250']], fees: '2 HBAR (maks.)', warnings: ['Kontrakt może przenieść tokeny, na które wcześniej dałeś przyzwolenie'], blockers: [] }) : ({ id: 'r1', peer: 'Tinyman', url: 'https://app.tinyman.org', count: 2, sign_count: 2, falcon: true,
       lines: [{ index: 0, kind: 'axfer', title: 'Przelew 50 USDC', detail: 'U4VQCV…THGLZY → XSKED5…ZV2NBA', ours: true, sign: true, flags: [] },
               { index: 1, kind: 'appl', title: 'Aplikacja 1002541853: wywołanie', detail: 'od U4VQCV…THGLZY', ours: true, sign: true, flags: [] }],
       out: [['USDC', '50']], fees: '0.008', warnings: [], blockers: [], sim_failure: null, fee_short: null }),
@@ -48,7 +63,19 @@
       out: [['ALGO', '100']], fees: '0.006', warnings: [], blockers: [], sim_failure: null, fee_short: null }),
     import_preview: () => ({ kind: 'algorand25', ed: { address: accts[1].address, algo: '12.5', auth: null }, pq: { address: accts[0].address, algo: null } }),
     asset_info: ({ id }) => ({ id, name: 'GOLD', decimals: 6 }),
-    app_info: () => ({ version: '1.0.0' }),
+    app_info: () => ({ version: '1.2.0' }),
+    chain_info: ({ id }) => CI[id],
+    chain_history: ({ id }) => [
+      { id: 'H1', dir: 'in', amount: id === 'h1' ? '500' : '120', asset: id === 'h1' ? 'HBAR' : id === 'r1' ? 'RLUSD' : 'USDC', peer: id === 'h1' ? '0.0.1234567' : accts[2].address, time: 1764500000, ok: true },
+      { id: 'H2', dir: 'out', amount: '25', asset: CI[id].chain.toUpperCase(), peer: id === 'r1' ? 'rGm7WCVp9gb4jZHWTEtGUr4dd74z2XuWhE' : '0.0.800', time: 1764400000, ok: true },
+    ],
+    chain_validate: ({ addr }) => addr,
+    chain_prepare_send: ({ id, to, amount }) => ({ draft_id: 'c1', title: 'Wyślij ' + CI[id].chain.toUpperCase(), from: accts.find((a) => a.id === id).address, to, amount, asset: CI[id].chain.toUpperCase(), fee: id === 'h1' ? '~0,001 HBAR (maks. 1)' : '0.00001 XLM', signature: 'Ed25519 · klucz adresu', warnings: [], txn_count: 1, memo: '7781' }),
+    chain_prepare_rotate: ({ id }) => ({ draft_id: 'c2', title: id === 'h1' ? 'Wymień klucz konta' : 'Oddziel klucz podpisu', from: id === 'h1' ? '0.0.4242424' : accts.find((a) => a.id === id).address, to: 'Ed25519 3c24da049451…', amount: '0', asset: 'HBAR', fee: '~0,001 HBAR (maks. 2)', signature: 'stary + nowy klucz', warnings: ['Identyfikator konta zostaje ten sam; nowy klucz Ed25519 pochodzi z tej samej frazy (ścieżka rotacji)'], txn_count: 1 }),
+    tokens_list: ({ chain }) => chain === 'algo' ? [{ chain, key: '31566704', code: 'USDC', name: 'USD Coin (Circle)', decimals: 6, verified: true }, { chain, key: '3203964481', code: 'FOLKS', name: 'Folks Finance', decimals: 6, verified: true }, { chain, key: '1134696561', code: 'xALGO', name: 'Folks Finance Staked ALGO', decimals: 6, verified: true }, { chain, key: '312769', code: 'USDt', name: 'Tether USD', decimals: 6, verified: true }]
+      : chain === 'hbar' ? [{ chain, key: '0.0.456858', code: 'USDC', name: 'USD Coin (Circle)', decimals: 6, verified: true }, { chain, key: '0.0.834116', code: 'HBARX', name: 'Stader HBARX', decimals: 8, verified: true }, { chain, key: '0.0.731861', code: 'SAUCE', name: 'SaucerSwap', decimals: 6, verified: true }, { chain, key: '0.0.1460200', code: 'XSAUCE', name: 'token HTS', decimals: 6, verified: false }]
+      : CI[chain === 'xlm' ? 'x1' : 'r1'].tokens.map((t) => ({ chain, key: t.key, code: t.code, name: t.name, decimals: 7, verified: true })),
+    qr_svg: () => R.receive_qr(),
   };
   window.__BASTION_MOCK__ = (cmd, args) => new Promise((res, rej) => setTimeout(() => { const f = R[cmd]; f ? res(f(args)) : rej('mock: ' + cmd); }, 30));
 })();

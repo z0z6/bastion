@@ -1,0 +1,54 @@
+import asyncio, sys, pathlib
+from playwright.async_api import async_playwright
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+OUT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else '/tmp/shots_m'); OUT.mkdir(exist_ok=True, parents=True)
+MOCK = (ROOT / 'tools/mock.js').read_text()
+
+async def page_with(b, extra=''):
+    ctx = await b.new_context(viewport={'width': 390, 'height': 844}, device_scale_factor=2)
+    p = await ctx.new_page()
+    errs = []
+    p.on('console', lambda m: errs.append(m.text) if m.type == 'error' else None)
+    p.on('pageerror', lambda e: errs.append(str(e)))
+    await p.add_init_script("window.__MOCK_VAULT__=true;window.__MOCK_UNLOCKED__=true;" + extra + MOCK)
+    await p.goto((ROOT / 'src/index.html').as_uri())
+    await p.wait_for_timeout(400)
+    return p, errs
+
+async def main():
+    errs = []
+    async with async_playwright() as pw:
+        b = await pw.chromium.launch()
+        p, e = await page_with(b); errs += e
+        await p.screenshot(path=OUT/'m01-algo-home.png', full_page=True)
+        for n, f in [('XLM', 'm02-xlm-home'), ('XRP', 'm03-xrp-home'), ('HBAR', 'm04-hbar-home')]:
+            await p.click(f'.netbar >> text={n}'); await p.wait_for_timeout(300); await p.screenshot(path=OUT/(f + '.png'), full_page=True)
+        await p.click('.hero >> text=Wyślij'); await p.wait_for_timeout(200)
+        await p.fill('input.mono', '0.0.800'); await p.fill('input[inputmode=decimal]', '25'); await p.wait_for_timeout(300)
+        await p.screenshot(path=OUT/'m05-hbar-send.png', full_page=True)
+        await p.click('text=Przejrzyj transakcję'); await p.wait_for_timeout(300); await p.screenshot(path=OUT/'m06-hbar-review.png', full_page=True)
+        p, e = await page_with(b); errs += e
+        await p.click('.netbar >> text=HBAR'); await p.wait_for_timeout(200); await p.click('.nav >> text=Ochrona'); await p.wait_for_timeout(400)
+        await p.screenshot(path=OUT/'m07-hbar-security.png', full_page=True)
+        await p.click('.netbar >> text=XRP'); await p.wait_for_timeout(400); await p.screenshot(path=OUT/'m08-xrp-security.png')
+        p, e = await page_with(b); errs += e
+        await p.click('.netbar >> text=XLM'); await p.wait_for_timeout(300); await p.click('.hero >> text=Tokeny'); await p.wait_for_timeout(300)
+        await p.screenshot(path=OUT/'m09-xlm-tokens.png', full_page=True)
+        await p.click('.hero >> text=Odbierz') if False else None
+        p, e = await page_with(b); errs += e
+        await p.click('.netbar >> text=HBAR'); await p.wait_for_timeout(300); await p.click('.hero >> text=Odbierz'); await p.wait_for_timeout(300)
+        await p.screenshot(path=OUT/'m10-hbar-receive.png', full_page=True)
+        p, e = await page_with(b); errs += e
+        await p.click('.nav >> text=Ustawienia'); await p.wait_for_timeout(300); await p.click('text=Nowe konto'); await p.wait_for_timeout(200)
+        await p.screenshot(path=OUT/'m11-new-account.png')
+        p, e = await page_with(b, 'window.__MOCK_PROP__=2;'); errs += e
+        await p.wait_for_timeout(2600); await p.screenshot(path=OUT/'m12-wc-proposal-multi.png')
+        p, e = await page_with(b, 'window.__MOCK_REQ__=2;'); errs += e
+        await p.wait_for_timeout(2600); await p.screenshot(path=OUT/'m13-wc-request-hbar.png', full_page=True)
+        p, e = await page_with(b); errs += e
+        await p.click('.nav >> text=dAppy'); await p.wait_for_timeout(400); await p.screenshot(path=OUT/'m14-dapps.png')
+        p, e = await page_with(b); errs += e
+        await p.click('.nav >> text=Ustawienia'); await p.wait_for_timeout(400); await p.screenshot(path=OUT/'m15-settings.png', full_page=True)
+        await b.close()
+    print('errors:', errs)
+asyncio.run(main())

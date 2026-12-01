@@ -1,8 +1,14 @@
-# Bastion – kwantoodporny portfel ALGO i USDC
+# Bastion – kwantoodporny portfel ALGO, XLM, XRP i HBAR
 
-Portfel Algorand **MainNet** (ALGO, USDC – ASA `31566704` – i inne tokeny) na **Androida** (APK) i **Linuksa**
-(AppImage, .deb). Konta są chronione podpisem post-kwantowym **Falcon-1024** – natywnie w protokole
-Algorand od v5.0.0 (sierpień 2026). Interfejs: motyw „Orange”.
+Portfel **MainNet** dla Algorand (ALGO, USDC, FOLKS, xALGO…), **Stellar** (XLM, USDC, VELO, SHX, AQUA…),
+**XRP Ledger** (XRP, RLUSD, USDC) i **Hedera** (HBAR, USDC, HBARX, SAUCE…) na **Androida** (APK)
+i **Linuksa** (AppImage, .deb). Konta Algorand są chronione podpisem post-kwantowym **Falcon-1024** –
+natywnie w protokole od v5.0.0 (sierpień 2026). Interfejs: motyw „Orange”, każda sieć ma własny kolor
+akcentu (ALGO – pomarańcz, XLM – fiolet, XRP – błękit, HBAR – zieleń).
+
+**Nowe w 1.2:** sieci Stellar, XRP Ledger i Hedera (osobna fraza na konto, zgodna z popularnymi portfelami
+danej sieci), oddzielanie klucza podpisu od adresu („gotowość do rotacji” na klucz postkwantowy), zaufane
+tokeny we wszystkich sieciach (lista zweryfikowana + własne), WalletConnect dla wszystkich czterech sieci.
 
 **Funkcje (1.1):** natywne konta Falcon (fraza 25 słów zgodna z Pera), przejście starych kont na Falcon
 bez zmiany adresu (rekey), swapy tokenów (Haystack Router: Tinyman, Pact, Folks…), połączenia z dAppami
@@ -23,7 +29,43 @@ przez WalletConnect v2, szybkie odblokowanie PIN-em i odciskiem palca (Android).
 Szyfrowanie symetryczne z 256-bitowym kluczem jest już kwantowo-odporne – ML-KEM jest potrzebny tylko
 tam, gdzie jest wymiana klucza (TLS), i tam go używamy.
 
+## Stellar, XRP Ledger i Hedera (od 1.2)
+
+Żadna z tych sieci nie weryfikuje jeszcze podpisów postkwantowych, więc ochrona ma trzy warstwy:
+
+| Warstwa | Stellar | XRP Ledger | Hedera |
+|---|---|---|---|
+| Fraza (osobna na konto) | 24 słowa BIP-39, SEP-0005 `m/44'/148'/0'` – Lobstr, Freighter, Solar, xBull | 24 słowa BIP-39, `m/44'/144'/0'/0/0` secp256k1 – Xaman, Ledger, Trust | 24 słowa BIP-39, Ed25519 `m/44'/3030'/0'/0'/0'` – HashPack, Blade, Kabila |
+| Import | fraza 12/24 słów, klucz `S…` | fraza, ziarno `s…`/`sEd…`, liczby tajne Xaman | fraza (Ed25519 lub ECDSA), klucz prywatny hex/DER |
+| Klucz w sejfie | Argon2id + AES-256-GCM-SIV + XChaCha20-Poly1305 (jak konta Falcon) | ← | ← |
+| Oddzielenie klucza podpisu (adres bez zmian) | sygnatariusz Ed25519 + waga klucza adresu 0 | Regular Key Ed25519 + wyłączony klucz główny | zmiana klucza konta (CryptoUpdate) |
+| Transakcje dAppów | dekodowanie XDR (także Soroban), blokada `setOptions`/`accountMerge` | kodek binarny, blokada `SetRegularKey`/`SignerListSet`/`AccountDelete`/wyłączenia klucza | dekodowanie protobuf, blokada zmiany klucza, usunięcia konta, EVM, batch |
+
+Klucz podpisu po rozdzieleniu pochodzi z **tej samej frazy** (osobna ścieżka), więc jedna kopia zapasowa
+odtwarza konto w Bastion. Gdy sieć doda podpisy postkwantowe, klucz da się wymienić bez zmiany adresu.
+
+**WalletConnect:** `stellar:pubnet` (`stellar_signXDR`, `stellar_signAndSubmitXDR`, `stellar_signMessage`),
+`xrpl:0` (`xrpl_signTransaction`), `hedera:mainnet` (`hedera_signTransaction`,
+`hedera_signAndExecuteTransaction`, `hedera_executeTransaction`, `hedera_signMessage`,
+`hedera_getNodeAddresses`). Prośby o sieci testowe i EVM są odrzucane. Transakcje Hedera trafiają
+bezpośrednio do węzłów konsensusu przez gRPC-web (te same bramki co w `@hiero-ledger/sdk`).
+
+**Zaufane tokeny:** lista zweryfikowana (identyfikatory ze stron emitentów) + własne tokeny po sprawdzeniu,
+że istnieją w sieci; własne są zawsze oznaczone. Dla Algorand i Hedera aplikacja porównuje symbol
+z danymi na łańcuchu.
+
+**Kolejne etapy:** XDC (EVM), potem IOTA i Cardano. Uwaga: dAppy IOTA (Rebased) i Cardano (CIP-30) łączą
+się głównie przez rozszerzenia przeglądarki, a nie WalletConnect – tam połączenia z dAppami będą ograniczone.
+
 ## Zgodność i weryfikacja
+
+* **Stellar / XRPL / Hedera** (`tests/xcheck_js/chains.mjs`, 34 sprawdzenia): wyprowadzenie kluczy
+  i adresów zgodne ze `stellar-hd-wallet`, `xrpl.Wallet.fromMnemonic`, `ripple-keypairs`,
+  `@xrplf/secret-numbers` i `@hiero-ledger/sdk`; koperty XDR **bajt w bajt** z `@stellar/stellar-sdk`;
+  kodek XRPL bajt w bajt z `ripple-binary-codec` (płatności IOU, ścieżki, AMM, oferty); transakcje Hedera
+  odczytywane przez SDK (hash SHA-384, ID, podpisy). Przegląd transakcji od dAppów testowany na
+  kopertach i listach zbudowanych przez oficjalne SDK (`tests/data/`), a sesja wielosieciowa
+  WalletConnect – z oficjalnym `@walletconnect/sign-client` (`tests/xcheck_js/dapp_multi.mjs`).
 
 * Natywne konta Falcon: wyprowadzenie klucza `SHA512/256("PQK"‖"f1"‖entropia)` z frazy 25 słów jak `algokey`
   i algosdk 3.9 (`pq25WordMnemonicToSeed`) – wektor z go-algorand (`ZEJ4BLG3…`) i podpisane transakcje
@@ -99,10 +141,15 @@ GitHub Actions (`.github/workflows/build.yml`) buduje wszystko i – po tagu `v*
 z sumami SHA-256 i atestacją pochodzenia (SLSA). Stały klucz podpisu APK: sekrety
 `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`.
 
-## Opłaty
+## Opłaty i rezerwy
 
 Natywny podpis Falcon kosztuje **3 jednostki** opłaty minimalnej: zwykły przelew **0.003 ALGO**.
 Starsze konta LogicSig: 0.004 ALGO (grupa 4 transakcji).
+
+* Stellar: opłata ~0.00001 XLM; rezerwa 1 XLM + 0,5 XLM za każdą linię zaufania/sygnatariusza.
+* XRP Ledger: opłata ~0.000012 XRP; rezerwa 1 XRP + 0,2 XRP za linię zaufania.
+* Hedera: przelew ~0,0001 USD w HBAR; powiązanie tokenu ~0,05 USD. Nowe konto Ed25519 powstaje
+  automatycznie przy pierwszym przelewie HBAR na alias klucza (giełdy zwykle wymagają już istniejącego 0.0.x).
 
 ## WalletConnect – konfiguracja
 
