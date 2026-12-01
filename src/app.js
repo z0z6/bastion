@@ -14,6 +14,8 @@
     xrp: { name: 'XRP Ledger', ticker: 'XRP', caip: 'xrpl' },
     hbar: { name: 'Hedera', ticker: 'HBAR', caip: 'hedera' },
     xdc: { name: 'XDC Network', ticker: 'XDC', caip: 'eip155' },
+    iota: { name: 'IOTA', ticker: 'IOTA', caip: 'iota' },
+    ada: { name: 'Cardano', ticker: 'ADA', caip: 'cip34' },
   };
   const netOf = (a) => (a && a.chain) || 'algo';
   const accountsOf = (n) => S.accounts.filter((a) => netOf(a) === n);
@@ -360,7 +362,7 @@
         h('div', { class: 'sub', text: 'Zapisz ręcznie na papierze, w kolejności. Bez zdjęć, chmury i schowka. Kto zna frazę – ma środki.' })),
       h('section', { class: 'panel' }, grid),
       h('button', { class: 'pill cta', onclick: () => { grid.remove(); const ww = w; w = null; go(verifyWords, ww, onDone); } }, sparkle(), 'Zapisałem – sprawdź mnie'),
-      h('p', { class: 'note c', text: S.net !== 'algo' ? { xlm: 'BIP-39, ścieżka SEP-0005 – działa też w Lobstr, Freighter, Solar i xBull.', xrp: 'BIP-39, m/44\'/144\'/0\'/0/0 – działa też w Xaman (import frazy), Ledger i Trust Wallet.', hbar: 'BIP-39, Ed25519 m/44\'/3030\'/0\'/0\'/0\' – działa też w HashPack, Blade i Kabila.', xdc: 'BIP-39, m/44\'/550\'/0\'/0/0 – działa też w XDCPay, XDC Web Wallet i Ledger (aplikacja XDC).' }[S.net] : w.length === 25 ? 'Standardowa fraza Algorand – działa też w Pera Wallet i algokey (klucz Falcon z tej samej frazy).' : 'Fraza zgodna z CLI algorandfoundation/falcon-signatures.' }));
+      h('p', { class: 'note c', text: S.net !== 'algo' ? { xlm: 'BIP-39, ścieżka SEP-0005 – działa też w Lobstr, Freighter, Solar i xBull.', xrp: 'BIP-39, m/44\'/144\'/0\'/0/0 – działa też w Xaman (import frazy), Ledger i Trust Wallet.', hbar: 'BIP-39, Ed25519 m/44\'/3030\'/0\'/0\'/0\' – działa też w HashPack, Blade i Kabila.', xdc: 'BIP-39, m/44\'/550\'/0\'/0/0 – działa też w XDCPay, XDC Web Wallet i Ledger (aplikacja XDC).', iota: 'BIP-39, Ed25519 m/44\'/4218\'/0\'/0\'/0\' – działa też w IOTA Wallet (Firefly) i Nightfly.', ada: 'BIP-39, Icarus CIP-1852 (m/1852\'/1815\'/0\') – działa też w Yoroi, Eternl, Lace i Typhon.' }[S.net] : w.length === 25 ? 'Standardowa fraza Algorand – działa też w Pera Wallet i algokey (klucz Falcon z tej samej frazy).' : 'Fraza zgodna z CLI algorandfoundation/falcon-signatures.' }));
   }
 
   function verifyWords(words, onDone) {
@@ -581,7 +583,7 @@
     };
     const amount = h('input', { class: 'inp tnum', inputmode: 'decimal', placeholder: '0.00', autocomplete: 'off' });
     const suffix = h('span', { class: 'muted', style: 'position:absolute;right:18px;top:15px;font-weight:600', text: 'ALGO' });
-    const maxBtn = h('button', { class: 'pill dark sm hidden', style: 'position:absolute;right:62px;top:8px', onclick: () => { amount.value = (asset === 'USDC' ? i.usdc || '0' : ((i.others || []).find((o) => String(o.id) === asset) || {}).amount || '0').replace(/ /g, ''); } }, 'Max');
+    const maxBtn = h('button', { class: 'pill dark sm hidden', style: 'right:62px', onclick: () => { amount.value = (asset === 'USDC' ? i.usdc || '0' : ((i.others || []).find((o) => String(o.id) === asset) || {}).amount || '0').replace(/ /g, ''); } }, 'Max');
     const btn = h('button', { class: 'pill cta' }, sparkle(), 'Przejrzyj transakcję');
     btn.onclick = async () => {
       busy(btn, true, 'Sprawdzanie…');
@@ -785,12 +787,15 @@
     const mirror = h('input', { class: 'inp mono', placeholder: 'domyślnie: mainnet-public.mirrornode.hedera.com', autocomplete: 'off', spellcheck: 'false' });
     const xdcUrl = h('input', { class: 'inp mono', placeholder: 'domyślnie: rpc.xdc.org + erpc.xinfin.network', autocomplete: 'off', spellcheck: 'false' });
     const xdcKey = h('input', { class: 'inp mono', type: 'password', placeholder: 'klucz API Etherscan (historia XDC)', autocomplete: 'off' });
-    call('get_settings').then((s) => { algod.value = s.algod_url || ''; token.value = s.algod_token || ''; idx.value = s.indexer_url || ''; wcId.value = s.wc_project_id || ''; swapKey.value = s.swap_api_key || ''; horizon.value = s.horizon_url || ''; xrplUrl.value = s.xrpl_url || ''; mirror.value = s.hedera_mirror_url || ''; xdcUrl.value = s.xdc_rpc_url || ''; xdcKey.value = s.xdc_api_key || ''; });
+    const iotaUrl = h('input', { class: 'inp mono', placeholder: 'domyślnie: api.mainnet.iota.cafe', autocomplete: 'off', spellcheck: 'false' });
+    const koiosUrl = h('input', { class: 'inp mono', placeholder: 'domyślnie: api.koios.rest', autocomplete: 'off', spellcheck: 'false' });
+    const koiosKey = h('input', { class: 'inp mono', type: 'password', placeholder: 'klucz API Koios (opcjonalny)', autocomplete: 'off' });
+    call('get_settings').then((s) => { algod.value = s.algod_url || ''; token.value = s.algod_token || ''; idx.value = s.indexer_url || ''; wcId.value = s.wc_project_id || ''; swapKey.value = s.swap_api_key || ''; horizon.value = s.horizon_url || ''; xrplUrl.value = s.xrpl_url || ''; mirror.value = s.hedera_mirror_url || ''; xdcUrl.value = s.xdc_rpc_url || ''; xdcKey.value = s.xdc_api_key || ''; iotaUrl.value = s.iota_rpc_url || ''; koiosUrl.value = s.koios_url || ''; koiosKey.value = s.koios_api_key || ''; });
     const save = h('button', { class: 'pill dark block' }, 'Zapisz ustawienia sieci');
     save.onclick = async () => {
       busy(save, true, 'Sprawdzanie węzła…');
       try {
-        await call('set_settings', { settings: { algod_url: algod.value.trim(), algod_token: token.value.trim(), indexer_url: idx.value.trim(), wc_project_id: wcId.value.trim(), swap_api_key: swapKey.value.trim(), horizon_url: horizon.value.trim(), xrpl_url: xrplUrl.value.trim(), hedera_mirror_url: mirror.value.trim(), xdc_rpc_url: xdcUrl.value.trim(), xdc_api_key: xdcKey.value.trim() } });
+        await call('set_settings', { settings: { algod_url: algod.value.trim(), algod_token: token.value.trim(), indexer_url: idx.value.trim(), wc_project_id: wcId.value.trim(), swap_api_key: swapKey.value.trim(), horizon_url: horizon.value.trim(), xrpl_url: xrplUrl.value.trim(), hedera_mirror_url: mirror.value.trim(), xdc_rpc_url: xdcUrl.value.trim(), xdc_api_key: xdcKey.value.trim(), iota_rpc_url: iotaUrl.value.trim(), koios_url: koiosUrl.value.trim(), koios_api_key: koiosKey.value.trim() } });
         toast('Zapisano ustawienia');
       } catch (e) { toast(errMsg(e), true); }
       busy(save, false);
@@ -800,7 +805,7 @@
     add(header('Ustawienia', { noBack: true }),
       h('section', { class: 'panel', style: 'margin-top:0' }, h('h2', { text: 'Konta' }), list,
         h('div', { class: 'grid2', style: 'margin-top:10px' },
-          h('button', { class: 'tile', style: 'background:#fff', onclick: () => netPicker(false) }, h('span', { class: 'ic', style: 'background:var(--gray-100)' }, icon('plus')), h('span', {}, 'Nowe konto', h('br'), h('small', { text: 'ALGO · XLM · XRP · HBAR · XDC' }))),
+          h('button', { class: 'tile', style: 'background:#fff', onclick: () => netPicker(false) }, h('span', { class: 'ic', style: 'background:var(--gray-100)' }, icon('plus')), h('span', {}, 'Nowe konto', h('br'), h('small', { text: 'ALGO · XLM · XRP · HBAR · XDC · IOTA · ADA' }))),
           h('button', { class: 'tile', style: 'background:#fff', onclick: () => netPicker(true) }, h('span', { class: 'ic', style: 'background:var(--gray-100)' }, icon('import')), h('span', {}, 'Importuj', h('br'), h('small', { text: 'fraza lub klucz' }))))),
       h('section', { class: 'panel' }, h('h2', { text: 'Szybkie odblokowanie' }), quickPanel()),
       h('section', { class: 'panel' }, h('h2', { text: 'WalletConnect' }),
@@ -817,17 +822,20 @@
         h('label', { class: 'f', text: 'Token' }), token,
         h('label', { class: 'f', text: 'Indexer (historia)' }), idx, save,
         h('p', { class: 'note', text: 'Własny węzeł = pełna prywatność sald. Każdy węzeł jest sprawdzany: musi należeć do MainNet (genesis hash).' })),
-      h('section', { class: 'panel' }, h('h2', { text: 'Sieci Stellar · XRPL · Hedera · XDC' }),
+      h('section', { class: 'panel' }, h('h2', { text: 'Sieci Stellar · XRPL · Hedera · XDC · IOTA · Cardano' }),
         h('label', { class: 'f', style: 'margin-top:0', text: 'Horizon (Stellar)' }), horizon,
         h('label', { class: 'f', text: 'Węzeł rippled JSON-RPC (XRPL)' }), xrplUrl,
         h('label', { class: 'f', text: 'Mirror Node (Hedera)' }), mirror,
         h('label', { class: 'f', text: 'Węzeł JSON-RPC (XDC)' }), xdcUrl,
         h('label', { class: 'f', text: 'Klucz API Etherscan – historia XDC (opcjonalny, darmowy)' }), xdcKey,
+        h('label', { class: 'f', text: 'Węzeł JSON-RPC (IOTA)' }), iotaUrl,
+        h('label', { class: 'f', text: 'Koios (Cardano)' }), koiosUrl,
+        h('label', { class: 'f', text: 'Klucz API Koios – wyższe limity (opcjonalny)' }), koiosKey,
         h('button', { class: 'pill dark block', onclick: (e) => save.onclick(e) }, 'Zapisz'),
         h('p', { class: 'note', text: 'Każdy własny serwer jest sprawdzany: musi należeć do sieci głównej (MainNet). Transakcje Hedera trafiają bezpośrednio do węzłów konsensusu (gRPC-web).' })),
       h('section', { class: 'panel' }, h('h2', { text: 'O aplikacji' }),
         h('div', { class: 'kv' }, h('span', { text: 'Wersja' }), ver),
-        kv('Sieci', 'ALGO · XLM · XRP · HBAR · XDC'),
+        kv('Sieci', 'ALGO · XLM · XRP · HBAR · XDC · IOTA · ADA'),
         kv('USDC', 'ASA 31566704'),
         kv('Licencja', 'MIT · Falcon C: MIT')));
   }
@@ -1059,19 +1067,19 @@
         status.textContent = r.status;
         list.replaceChildren(...(r.sessions.length ? r.sessions.map((x) => h('div', { class: 'row-item' },
           h('div', { class: 'ic dark' }, icon('link')),
-          h('div', { class: 'tx' }, h('b', { text: x.peer_name }), h('small', { text: (x.peer_url || '') + ' · ' + x.accounts.map((c) => { const p = c.split(':'); const net = Object.keys(NETS).find((k) => NETS[k].caip === p[0]); return (p.length > 2 && net ? NETS[net].ticker + ' ' : '') + short(p[p.length - 1]); }).join(', ') })),
+          h('div', { class: 'tx' }, h('b', { text: x.peer_name }), h('small', { text: (x.peer_url || '') + ' · ' + x.accounts.map((c) => { const p = c.split(':'); const net = Object.keys(NETS).find((k) => NETS[k].caip === p[0]); return (p.length > 2 && net ? NETS[net].ticker + ' ' : '') + short(p[p.length - 1].split('-').pop()); }).join(', ') })),
           h('button', { class: 'pill line sm', onclick: async () => { await call('wc_disconnect', { topic: x.topic }); refresh(); } }, 'Rozłącz'))) : [h('div', { class: 'empty', text: 'Brak połączonych dAppów' })]));
       } catch (_) {}
     };
     add(header('dAppy', { noBack: true }),
       h('section', { class: 'hero' },
-        h('div', { class: 'cap' }, icon('link'), 'WalletConnect v2 · ALGO · XLM · XRP · HBAR · XDC'),
+        h('div', { class: 'cap' }, icon('link'), 'WalletConnect v2 · ALGO · XLM · XRP · HBAR · XDC · ADA'),
         h('div', { class: 'big', text: 'Połącz z dAppem' }),
-        h('div', { class: 'sub', text: 'Na stronie dAppa (Tinyman, Folks Finance, SaucerSwap, Aquarius, XSwap…) wybierz WalletConnect, skopiuj link „wc:…” i wklej poniżej. Każdy podpis zatwierdzasz hasłem.' })),
-      h('label', { class: 'f', text: 'Link WalletConnect' }), h('div', { class: 'inp-wrap', style: 'position:relative' }, uri, h('span', { style: 'position:absolute;right:6px;top:8px' }, paste)), btn,
+        h('div', { class: 'sub', text: 'Na stronie dAppa (Tinyman, Folks Finance, SaucerSwap, Aquarius, XSwap, Minswap…) wybierz WalletConnect, skopiuj link „wc:…” i wklej poniżej. Każdy podpis zatwierdzasz hasłem.' })),
+      h('label', { class: 'f', text: 'Link WalletConnect' }), h('div', { class: 'inp-wrap' }, uri, paste), btn,
       h('section', { class: 'panel' }, h('h2', {}, 'Połączone', status), list),
-      h('p', { class: 'note', text: 'Bastion dekoduje każdą transakcję dAppa i blokuje te, które zmieniają klucz lub sygnatariuszy konta (rekey, SetRegularKey, setOptions, zmiana klucza Hedera, delegowanie EIP-7702) albo je zamykają. Grupy Algorand i transakcje XDC dodatkowo symuluje na węźle.' }),
-      h('p', { class: 'note', text: 'IOTA i Cardano (kolejne etapy) łączą się z dAppami przez rozszerzenia przeglądarki, a nie WalletConnect.' }));
+      h('p', { class: 'note', text: 'Bastion dekoduje każdą transakcję dAppa i blokuje te, które zmieniają klucz lub sygnatariuszy konta (rekey, SetRegularKey, setOptions, zmiana klucza Hedera, delegowanie EIP-7702) albo je zamykają. Grupy Algorand i transakcje XDC dodatkowo symuluje na węźle. W Cardano pokazuje bilans portfela, kontrakty, zabezpieczenie (collateral) i zmiany stakingu.' }),
+      h('p', { class: 'note', text: 'Cardano łączy się przez WalletConnect (CIP-34, np. Minswap). dAppy IOTA obsługują wyłącznie rozszerzenia przeglądarki (wallet-standard) – z IOTA korzystasz w Bastion przez wysyłkę i odbiór.' }));
     refresh();
     S._dappsRefresh = refresh;
   }
@@ -1134,10 +1142,14 @@
   //  Sieci Stellar / XRPL / Hedera
   // =====================================================================
   function netBar() {
-    return h('div', { class: 'netbar' }, ...Object.keys(NETS).map((n) => h('button', {
+    const bar = h('div', { class: 'netbar' }, ...Object.keys(NETS).map((n) => h('button', {
       class: 'nb n-' + n + (S.net === n ? ' on' : ''),
+      'aria-label': NETS[n].name,
       onclick: () => { if (S.net !== n) { setNet(n); reset(home); } },
     }, h('i'), NETS[n].ticker)));
+    // na wąskich ekranach pasek się przewija – aktywna sieć zawsze widoczna
+    setTimeout(() => { const on = bar.querySelector('.on'); if (on && bar.scrollWidth > bar.clientWidth) bar.scrollLeft = on.offsetLeft - (bar.clientWidth - on.offsetWidth) / 2; }, 0);
+    return bar;
   }
 
   function acctHeader(a) {
@@ -1161,8 +1173,8 @@
           h('button', { class: 'pill light', onclick: imp }, icon('import'), 'Importuj'))),
       h('section', { class: 'panel' }, h('h2', { text: 'Co zyskujesz' }),
         kv('Sejf', 'Argon2id + AES-GCM-SIV + XChaCha20'),
-        kv('Klucz podpisu', S.net === 'algo' ? 'Falcon-1024' : 'oddzielany od adresu'),
-        kv('dAppy', 'WalletConnect v2'),
+        kv('Klucz podpisu', S.net === 'algo' ? 'Falcon-1024' : ['xdc', 'iota', 'ada'].includes(S.net) ? 'osobna fraza, przegląd transakcji' : 'oddzielany od adresu'),
+        kv('dAppy', S.net === 'iota' ? 'brak (tylko rozszerzenia IOTA)' : S.net === 'ada' ? 'WalletConnect v2 (CIP-34)' : 'WalletConnect v2'),
         kv('Tokeny', 'lista zweryfikowana + własne')));
   }
   netEmpty.nav = true;
@@ -1172,7 +1184,7 @@
     if (p.state === 'rotated') return h('span', { class: 'chip' + (onDark ? ' ink' : '') }, icon('shieldCheck'), 'Klucz podpisu oddzielony');
     if (p.state === 'partial') return h('span', { class: 'chip warn' }, icon('alert'), 'Rotacja w toku');
     if (p.state === 'foreign') return h('span', { class: 'chip warn' }, icon('alert'), 'Obcy klucz');
-    if (p.state === 'eoa') return h('span', { class: 'chip' + (onDark ? ' ink' : '') }, icon('key'), 'Konto EVM · klucz = adres');
+    if (p.state === 'eoa') return h('span', { class: 'chip' + (onDark ? ' ink' : '') }, icon('key'), S.net === 'xdc' ? 'Konto EVM · klucz = adres' : 'Adres = skrót klucza');
     return h('span', { class: 'chip' + (onDark ? ' ink' : '') }, icon('key'), 'Klucz adresu');
   }
 
@@ -1213,9 +1225,16 @@
         h('div', { class: 'nm' }, h('b', {}, t.code, ' ', t.verified ? h('span', { class: 'chip', text: 'zweryfikowany' }) : h('span', { class: 'chip warn', text: t.custom ? 'własny' : 'nieznany' })),
           h('small', { text: t.warn ? t.warn : t.name })),
         t.held ? h('div', { class: 'val tnum' }, t.balance, h('small', { text: t.code }))
-          : S.net === 'xdc' ? h('div', { class: 'val tnum muted' }, '0', h('small', { text: t.code }))
+          : ['xdc', 'iota', 'ada'].includes(S.net) ? h('div', { class: 'val tnum muted' }, '0', h('small', { text: t.code }))
           : i.exists ? h('button', { class: 'pill dark sm', onclick: (e) => trust(e.currentTarget, t.key) }, S.net === 'hbar' ? 'Powiąż' : 'Dodaj') : null)));
-      if (!i.exists && i.note) rows.push(h('p', { class: 'note', text: i.note }));
+      if (i.other_tokens) rows.push(h('p', { class: 'note', text: 'Na koncie jest jeszcze ' + i.other_tokens + ' token(ów) spoza listy zaufanych – dodaj je w „Tokeny”, jeśli znasz emitenta.' }));
+      if (i.staking) {
+        const st = i.staking;
+        rows.push(h('div', { class: 'asset', style: 'margin-top:8px' }, h('div', { class: 'ic' }, icon('key')),
+          h('div', { class: 'nm' }, h('b', { text: 'Staking' }), h('small', { text: st.pool ? 'pula ' + short(st.pool) + (st.drep ? ' · DRep ' + short(st.drep) : '') : st.registered ? 'klucz zarejestrowany, brak delegacji' : 'nie delegujesz – zrób to w dAppie (np. pool.pm, Minswap)' })),
+          h('div', { class: 'val tnum' }, st.rewards, h('small', { text: 'nagrody ADA' }))));
+      }
+      if (i.note && (!i.exists || i.chain === 'ada')) rows.push(h('p', { class: 'note', text: i.note }));
       if (i.exists && i.protection && i.protection.can_rotate) {
         rows.push(h('div', { class: 'asset', style: 'margin-top:8px' }, h('div', { class: 'ic', style: 'background:var(--orange-50);color:var(--orange-500)' }, icon('key')),
           h('div', { class: 'nm' }, h('b', { text: 'Oddziel klucz podpisu' }), h('small', { text: 'Adres zostaje – klucz będzie można wymienić (np. na postkwantowy)' })),
@@ -1266,7 +1285,9 @@
       row('xlm', imp ? 'fraza 12/24 słów (SEP-5) lub klucz S…' : '24 słowa · Lobstr, Freighter, xBull'),
       row('xrp', imp ? 'fraza, ziarno s… lub liczby tajne Xaman' : '24 słowa · Xaman, Ledger, Trust'),
       row('hbar', imp ? 'fraza 24 słów lub klucz prywatny' : '24 słowa · HashPack, Kabila'),
-      row('xdc', imp ? 'fraza 12/24 słów (XDC lub MetaMask) lub klucz' : '24 słowa · XDCPay, Ledger (XDC)'));
+      row('xdc', imp ? 'fraza 12/24 słów (XDC lub MetaMask) lub klucz' : '24 słowa · XDCPay, Ledger (XDC)'),
+      row('iota', imp ? 'fraza 12/24 słów lub klucz iotaprivkey1…' : '24 słowa · IOTA Wallet (Firefly), Nightfly'),
+      row('ada', imp ? 'fraza 12/15/24 słów (Yoroi, Eternl, Lace)' : '24 słowa · Yoroi, Eternl, Lace'));
   }
 
   const IMPORT_HINT = {
@@ -1274,6 +1295,8 @@
     xrp: 'Fraza BIP-39 (Xaman, Ledger, Trust), ziarno rodzinne s…/sEd… albo 8 grup liczb tajnych Xaman',
     hbar: 'Fraza 24 słów (HashPack, Blade, Kabila) albo klucz prywatny (hex/DER)',
     xdc: 'Fraza 12/24 słów (XDCPay, Ledger – ścieżka 550; MetaMask – ścieżka 60, wykrywana automatycznie) albo klucz prywatny (64 znaki hex)',
+    iota: 'Fraza 12/24 słów (IOTA Wallet/Firefly, Nightfly – m/44\'/4218\'/0\'/0\'/0\') albo klucz prywatny iotaprivkey1…',
+    ada: 'Fraza 12, 15 lub 24 słów (Yoroi, Eternl, Lace, Typhon, Daedalus) – konto 0, adresy CIP-1852',
   };
 
   function chainAddSheet(net, imp) {
@@ -1312,7 +1335,7 @@
 
   function chainBackupSheet(a, r) {
     const N = NETS[r.chain];
-    const compat = { xlm: 'Lobstr, Freighter, Solar, xBull (SEP-0005, m/44\'/148\'/0\')', xrp: 'Xaman (import „mnemonic”), Ledger, Trust Wallet (m/44\'/144\'/0\'/0/0)', hbar: 'HashPack, Blade, Kabila (Ed25519, m/44\'/3030\'/0\'/0\'/0\')', xdc: a.alg === 'eth' ? 'MetaMask, Trust, OKX (m/44\'/60\'/0\'/0/0)' : 'XDCPay, XDC Web Wallet, Ledger – aplikacja XDC (m/44\'/550\'/0\'/0/0)' }[r.chain];
+    const compat = { xlm: 'Lobstr, Freighter, Solar, xBull (SEP-0005, m/44\'/148\'/0\')', xrp: 'Xaman (import „mnemonic”), Ledger, Trust Wallet (m/44\'/144\'/0\'/0/0)', hbar: 'HashPack, Blade, Kabila (Ed25519, m/44\'/3030\'/0\'/0\'/0\')', xdc: a.alg === 'eth' ? 'MetaMask, Trust, OKX (m/44\'/60\'/0\'/0/0)' : 'XDCPay, XDC Web Wallet, Ledger – aplikacja XDC (m/44\'/550\'/0\'/0/0)', iota: 'IOTA Wallet (Firefly), Nightfly (m/44\'/4218\'/0\'/0\'/0\')', ada: 'Yoroi, Eternl, Lace, Typhon (Icarus, m/1852\'/1815\'/0\')' }[r.chain];
     const blocks = [];
     if (r.kind === 'bip39') {
       blocks.push(h('h2', {}, N.name + ' · ' + r.words.length + ' słów'), h('div', { class: 'words' }, r.words.map((x, i) => h('div', {}, h('i', { text: String(i + 1) }), x))),
@@ -1321,7 +1344,7 @@
       blocks.push(h('h2', {}, N.name + ' · klucz tajny'), h('div', { class: 'addr-box', text: r.text }));
       if (r.numbers) blocks.push(h('p', { class: 'note', text: 'Liczby tajne Xaman:' }), h('div', { class: 'words' }, r.numbers.map((x, i) => h('div', {}, h('i', { text: 'ABCDEFGH'[i] }), x))));
     }
-    if (r.chain !== 'xdc') blocks.push(h('p', { class: 'note', text: 'Po oddzieleniu klucza podpisu ta sama kopia odtwarza konto w Bastion (klucz podpisu wynika z tej samej frazy). Inne portfele zobaczą saldo, ale nie podpiszą transakcji.' }));
+    if (!['xdc', 'iota', 'ada'].includes(r.chain)) blocks.push(h('p', { class: 'note', text: 'Po oddzieleniu klucza podpisu ta sama kopia odtwarza konto w Bastion (klucz podpisu wynika z tej samej frazy). Inne portfele zobaczą saldo, ale nie podpiszą transakcji.' }));
     sheet(h('section', { class: 'panel', style: 'margin-top:0' }, ...blocks), h('button', { class: 'pill dark block', onclick: closeSheet }, 'Zamknij'));
   }
 
@@ -1334,7 +1357,7 @@
     const suffix = h('span', { class: 'muted', style: 'position:absolute;right:18px;top:15px;font-weight:600', text: N.ticker });
     const opt = (id, name, sub, val) => h('div', { class: 'opt' + (token === id ? ' sel' : ''), 'data-a': id, onclick: () => { token = id; document.querySelectorAll('.opt').forEach((o) => o.classList.toggle('sel', o.dataset.a === id)); suffix.textContent = id ? (held.find((t) => t.key === id) || {}).code : N.ticker; } },
       h('span', { class: 'radio' }), h('div', { class: 'nm' }, h('b', { text: name }), h('small', { text: sub })), h('div', { class: 'val tnum', text: val }));
-    const ph = { xlm: 'Adres Stellar G… (lub M…)', xrp: 'Adres XRPL r…', hbar: 'Konto 0.0.12345 lub adres EVM 0x…', xdc: 'Adres xdc… lub 0x…' }[S.net];
+    const ph = { xlm: 'Adres Stellar G… (lub M…)', xrp: 'Adres XRPL r…', hbar: 'Konto 0.0.12345 lub adres EVM 0x…', xdc: 'Adres xdc… lub 0x…', iota: 'Adres IOTA 0x… (64 znaki)', ada: 'Adres Cardano addr1…' }[S.net];
     const to = h('input', { class: 'inp mono', placeholder: ph, autocomplete: 'off', spellcheck: 'false' });
     const toMsg = h('div', { class: 'field-msg' });
     let vt;
@@ -1353,7 +1376,7 @@
       }, 200);
     };
     const amount = h('input', { class: 'inp tnum', inputmode: 'decimal', placeholder: '0.00', autocomplete: 'off' });
-    const memoLabel = { xlm: 'Memo (wymagane przez giełdy)', xrp: 'Tag docelowy (Destination Tag)', hbar: 'Memo (wymagane przez giełdy)', xdc: '' }[S.net];
+    const memoLabel = { xlm: 'Memo (wymagane przez giełdy)', xrp: 'Tag docelowy (Destination Tag)', hbar: 'Memo (wymagane przez giełdy)', xdc: '', iota: '', ada: '' }[S.net];
     const memo = h('input', { class: 'inp', placeholder: S.net === 'xrp' ? 'liczba, np. 123456' : 'opcjonalnie', autocomplete: 'off', inputmode: S.net === 'xrp' ? 'numeric' : 'text' });
     const btn = h('button', { class: 'pill cta' }, sparkle(), 'Przejrzyj transakcję');
     btn.onclick = async () => {
@@ -1371,8 +1394,8 @@
         ...held.map((t) => opt(t.key, t.code, t.verified ? t.name : 'spoza listy zaufanych', t.balance))),
       h('label', { class: 'f', text: 'Odbiorca' }), to, toMsg,
       h('label', { class: 'f', text: 'Kwota' }), h('div', { class: 'inp-wrap', style: 'position:relative' }, amount, suffix),
-      S.net === 'xdc' ? null : [h('label', { class: 'f', text: memoLabel }), memo],
-      h('p', { class: 'note', text: S.net === 'xdc' ? 'Adresy xdc… i 0x… to ten sam adres. Porównaj początek i koniec adresu z innym źródłem – złośliwe oprogramowanie podmienia adresy w schowku.' : 'Wysyłasz na giełdę? Sprawdź, czy wymaga ' + (S.net === 'xrp' ? 'tagu' : 'memo') + ' – bez niego środki mogą utknąć. Porównaj początek i koniec adresu z innym źródłem.' }),
+      memoLabel ? [h('label', { class: 'f', text: memoLabel }), memo] : null,
+      h('p', { class: 'note', text: S.net === 'xdc' ? 'Adresy xdc… i 0x… to ten sam adres. Porównaj początek i koniec adresu z innym źródłem – złośliwe oprogramowanie podmienia adresy w schowku.' : S.net === 'ada' ? 'Tokeny Cardano zawsze podróżują z minimalną ilością ADA (ok. 1–1,5 ADA) – Bastion doliczy ją automatycznie. Porównaj początek i koniec adresu z innym źródłem.' : S.net === 'iota' ? 'Giełdy przyjmują IOTA na zwykły adres 0x… bez memo. Porównaj początek i koniec adresu z innym źródłem – złośliwe oprogramowanie podmienia adresy w schowku.' : 'Wysyłasz na giełdę? Sprawdź, czy wymaga ' + (S.net === 'xrp' ? 'tagu' : 'memo') + ' – bez niego środki mogą utknąć. Porównaj początek i koniec adresu z innym źródłem.' }),
       btn);
   }
 
@@ -1388,6 +1411,8 @@
       xlm: 'Pierwsza wpłata na nowe konto musi wynosić co najmniej 1 XLM. Tokeny (USDC, VELO, SHX…) wymagają linii zaufania – dodasz ją w „Tokeny”.',
       xrp: 'Pierwsza wpłata aktywuje konto i musi pokryć rezerwę (1 XRP). Tokeny (RLUSD, USDC) wymagają linii zaufania. Tag nie jest potrzebny – to Twoje własne konto.',
       xdc: 'Adres xdc… i 0x… to to samo konto – giełdy zwykle przyjmują xdc…, MetaMask i dAppy 0x…. Tokeny XRC-20 (USDC, FXD, SRX) trafiają na ten sam adres bez dodatkowej aktywacji.',
+      iota: 'Adres IOTA (Rebased) zaczyna się od 0x. Monety Move (USDT0 i inne) trafiają na ten sam adres bez aktywacji. Nie wysyłaj tu IOTA z sieci IOTA EVM ani starych adresów iota1… bez migracji.',
+      ada: 'To adres bazowy konta (indeks 0). Bastion widzi też środki na kolejnych adresach tej frazy (do 20, jak Yoroi/Eternl). Tokeny natywne trafiają na ten sam adres.',
       hbar: i.hedera_id ? 'Tokeny HTS (USDC, HBARX, SAUCE) wymagają powiązania z kontem – zrobisz to w „Tokeny”. Sufiks po myślniku to suma kontrolna HIP-15.' : 'Konto Hedera jeszcze nie istnieje. Wyślij HBAR na ten alias z portfela obsługującego auto-tworzenie kont (np. HashPack) – sieć utworzy konto 0.0.x.',
     }[S.net];
     add(header('Odbierz · ' + N.ticker), qr,
@@ -1410,13 +1435,15 @@
       xlm: 'Stellar: klucz z frazy (ścieżka rotacji) zostaje dodany jako sygnatariusz, a waga klucza adresu spada do 0. Adres G… się nie zmienia.',
       xrp: 'XRPL: ustawiany jest Regular Key (Ed25519 z tej samej frazy), po czym klucz główny zostaje wyłączony. Adres r… się nie zmienia.',
       hbar: 'Hedera: klucz konta zostaje wymieniony na nowy (Ed25519 z tej samej frazy). Identyfikator 0.0.x się nie zmienia.',
+      iota: 'IOTA (Rebased): adres to skrót BLAKE2b klucza Ed25519, więc klucza nie da się wymienić bez zmiany adresu. Gdy sieć doda podpisy postkwantowe, Bastion przeniesie środki na nowy adres. Do tego czasu chronią je sejf, osobna fraza i symulacja każdej transakcji przed wysłaniem.',
+      ada: 'Cardano: adres zawiera skróty kluczy płatności i stakingu – wymiana klucza oznacza nowy adres. Gdy Cardano doda podpisy postkwantowe, Bastion przeniesie środki jedną transakcją. Do tego czasu chronią je sejf, osobna fraza i przegląd każdej transakcji dAppa (bilans, kontrakty, collateral, staking, blokada certyfikatów zarządzania).',
       xdc: 'XDC to sieć EVM: adres konta to skrót klucza publicznego, więc klucza nie da się wymienić bez zmiany adresu. Gdy XDC doda podpisy postkwantowe, Bastion przeniesie środki na nowy adres jedną transakcją. Do tego czasu chronią je sejf, osobna fraza i przegląd każdej transakcji dAppa (symulacja, wykrywanie nieograniczonych przyzwoleń, blokada EIP-7702).',
     }[S.net];
     add(header('Ochrona · ' + N.ticker, { noBack: true, right: h('button', { class: 'icon-btn', onclick: lockNow }, icon('lock')) }), netBar(), heroBox,
       h('section', { class: 'panel' }, h('h2', { text: 'Jak to działa' }), h('p', { class: 'note', style: 'margin-top:0', text: how }),
-        S.net === 'xdc' ? null : h('p', { class: 'note', text: 'Żadna z tych sieci nie weryfikuje jeszcze podpisów postkwantowych. Oddzielenie klucza podpisu od adresu przygotowuje konto: gdy sieć doda taki podpis, wymienisz klucz bez przenoszenia środków i bez zmiany adresu.' })),
+        ['xdc', 'iota', 'ada'].includes(S.net) ? null : h('p', { class: 'note', text: 'Żadna z tych sieci nie weryfikuje jeszcze podpisów postkwantowych. Oddzielenie klucza podpisu od adresu przygotowuje konto: gdy sieć doda taki podpis, wymienisz klucz bez przenoszenia środków i bez zmiany adresu.' })),
       h('section', { class: 'panel' }, h('h2', { text: 'Kryptografia' }),
-        kv('Podpis', S.net === 'xdc' ? 'ECDSA secp256k1 (EIP-155/1559)' : a.alg === 'secp' ? (S.net === 'xrp' ? 'secp256k1 (ECDSA)' : 'ECDSA secp256k1') : 'Ed25519'),
+        kv('Podpis', S.net === 'xdc' ? 'ECDSA secp256k1 (EIP-155/1559)' : S.net === 'ada' ? 'Ed25519 (BIP32-Ed25519, Icarus)' : S.net === 'iota' ? 'Ed25519 (intencja + BLAKE2b)' : a.alg === 'secp' ? (S.net === 'xrp' ? 'secp256k1 (ECDSA)' : 'ECDSA secp256k1') : 'Ed25519'),
         kv('Fraza', 'osobna dla konta, BIP-39'),
         kv('Szyfrowanie sejfu', 'AES-256-GCM-SIV + XChaCha20'),
         kv('KDF hasła', 'Argon2id'),
@@ -1428,8 +1455,8 @@
       const head = h('div', { class: 'cap' }, icon(p.state === 'rotated' ? 'shieldCheck' : 'key'), a.label + ' · ' + short(i.hedera_id || a.address));
       if (p.state === 'eoa') {
         heroBox.replaceChildren(h('section', { class: 'hero' }, head, h('div', { class: 'big', text: 'Klucz = adres' }),
-          h('div', { class: 'sub', text: (p.key_exposed ? 'Konto wysłało już transakcję, więc jego klucz publiczny jest jawny w sieci. ' : 'Konto nie wysłało jeszcze transakcji – klucz publiczny nie jest jawny w sieci. ') + 'Rotacji klucza w EVM nie ma; ochrona = sejf, osobna fraza i kontrola transakcji. Ścieżka: ' + (i.path || '') }),
-          h('div', { class: 'row' }, h('span', { class: 'chip ink' }, icon('shieldCheck'), 'Blokada EIP-7702 i wdrożeń'))));
+          h('div', { class: 'sub', text: (S.net !== 'xdc' ? 'Klucz publiczny staje się jawny w sieci przy pierwszej wysłanej transakcji. ' : p.key_exposed ? 'Konto wysłało już transakcję, więc jego klucz publiczny jest jawny w sieci. ' : 'Konto nie wysłało jeszcze transakcji – klucz publiczny nie jest jawny w sieci. ') + (S.net === 'xdc' ? 'Rotacji klucza w EVM nie ma' : 'Adres to skrót klucza – rotacji nie ma') + '; ochrona = sejf, osobna fraza i kontrola transakcji. Ścieżka: ' + (i.path || '') }),
+          h('div', { class: 'row' }, h('span', { class: 'chip ink' }, icon('shieldCheck'), S.net === 'xdc' ? 'Blokada EIP-7702 i wdrożeń' : S.net === 'ada' ? 'Blokada certyfikatów zarządzania' : 'Symulacja przed wysłaniem'))));
       } else if (!i.exists) {
         heroBox.replaceChildren(h('section', { class: 'hero' }, head, h('div', { class: 'big', text: 'Konto nieaktywne' }), h('div', { class: 'sub', text: 'Zasil konto, aby móc oddzielić klucz podpisu.' })));
       } else if (p.state === 'rotated') {
@@ -1460,7 +1487,7 @@
     const net = S.net;
     const N = NETS[net];
     const list = h('div', {}, h('div', { class: 'center' }, h('span', { class: 'spin dk' })));
-    const ph = { algo: 'numer ASA, np. 3203964481', xlm: 'KOD-EMITENT, np. VELO-GDM4…', xrp: 'WALUTA.EMITENT, np. USD.rGm7…', hbar: '0.0.N, np. 0.0.834116', xdc: 'adres kontraktu xdc… lub 0x…' }[net];
+    const ph = { algo: 'numer ASA, np. 3203964481', xlm: 'KOD-EMITENT, np. VELO-GDM4…', xrp: 'WALUTA.EMITENT, np. USD.rGm7…', hbar: '0.0.N, np. 0.0.834116', xdc: 'adres kontraktu xdc… lub 0x…', iota: '0x…::moduł::NAZWA', ada: 'POLITYKA.NAZWA (hex), np. 279c…a3f.534e454b' }[net];
     const key = h('input', { class: 'inp mono', placeholder: ph, autocomplete: 'off', spellcheck: 'false' });
     const draw = (arr) => list.replaceChildren(...(arr.length ? arr.map((t) => h('div', { class: 'row-item' },
       h('div', { class: 'ic' + (t.verified ? ' dark' : ' or') }, t.verified ? icon('shieldCheck') : icon('alert')),
@@ -1483,7 +1510,7 @@
     };
     add(header('Tokeny · ' + N.name),
       h('section', { class: 'hero' }, h('div', { class: 'cap' }, icon('coins'), 'Zaufane tokeny'), h('div', { class: 'big', text: N.ticker + ' + tokeny' }),
-        h('div', { class: 'sub', text: net === 'algo' ? 'Lista zweryfikowana (USDC, FOLKS, xALGO, USDt) – nazwy są porównywane z danymi w sieci. Dodaj własne ASA po numerze.' : net === 'hbar' ? 'Lista zweryfikowana (USDC, HBARX, SAUCE). Tokeny HTS wymagają powiązania z kontem.' : net === 'xdc' ? 'Lista zweryfikowana (USDC, WXDC, FXD, SRX) – symbol i liczba miejsc są porównywane z kontraktem. Tokeny XRC-20 nie wymagają aktywacji.' : 'Lista zweryfikowana (' + (net === 'xlm' ? 'USDC, VELO, SHX, AQUA' : 'RLUSD, USDC') + '). Tokeny wymagają linii zaufania do emitenta.' })),
+        h('div', { class: 'sub', text: net === 'algo' ? 'Lista zweryfikowana (USDC, FOLKS, xALGO, USDt) – nazwy są porównywane z danymi w sieci. Dodaj własne ASA po numerze.' : net === 'hbar' ? 'Lista zweryfikowana (USDC, HBARX, SAUCE). Tokeny HTS wymagają powiązania z kontem.' : net === 'xdc' ? 'Lista zweryfikowana (USDC, WXDC, FXD, SRX) – symbol i liczba miejsc są porównywane z kontraktem. Tokeny XRC-20 nie wymagają aktywacji.' : net === 'iota' ? 'Lista zweryfikowana (USDT0). Monety Move nie wymagają aktywacji; dodaj własne po pełnym typie monety.' : net === 'ada' ? 'Lista zweryfikowana (SNEK, DJED, iUSD, USDM). Tokeny natywne nie wymagają aktywacji; dodaj własne po polityce i nazwie (hex).' : 'Lista zweryfikowana (' + (net === 'xlm' ? 'USDC, VELO, SHX, AQUA' : 'RLUSD, USDC') + '). Tokeny wymagają linii zaufania do emitenta.' })),
       h('section', { class: 'panel' }, h('h2', { text: 'Lista' }), list),
       h('label', { class: 'f', text: 'Dodaj własny token' }), key, btn,
       h('p', { class: 'note', text: 'Token trafia na listę dopiero po sprawdzeniu, że istnieje w sieci ' + N.name + '. Własne tokeny zawsze mają oznaczenie „własny”.' }));

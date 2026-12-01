@@ -1,11 +1,20 @@
-# Bastion – kwantoodporny portfel ALGO, XLM, XRP, HBAR i XDC
+# Bastion – kwantoodporny portfel ALGO, XLM, XRP, HBAR, XDC, IOTA i ADA
 
 Portfel **MainNet** dla Algorand (ALGO, USDC, FOLKS, xALGO…), **Stellar** (XLM, USDC, VELO, SHX, AQUA…),
-**XRP Ledger** (XRP, RLUSD, USDC), **Hedera** (HBAR, USDC, HBARX, SAUCE…) i **XDC Network**
-(XDC, USDC, FXD, SRX, WXDC…) na **Androida** (APK)
+**XRP Ledger** (XRP, RLUSD, USDC), **Hedera** (HBAR, USDC, HBARX, SAUCE…), **XDC Network**
+(XDC, USDC, FXD, SRX, WXDC…), **IOTA** (IOTA, USDT0) i **Cardano** (ADA, SNEK, DJED, iUSD, USDM…) na **Androida** (APK)
 i **Linuksa** (AppImage, .deb). Konta Algorand są chronione podpisem post-kwantowym **Falcon-1024** –
 natywnie w protokole od v5.0.0 (sierpień 2026). Interfejs: motyw „Orange”, każda sieć ma własny kolor
-akcentu (ALGO – pomarańcz, XLM – fiolet, XRP – błękit, HBAR – zieleń, XDC – róż).
+akcentu (ALGO – pomarańcz, XLM – fiolet, XRP – błękit, HBAR – zieleń, XDC – róż, IOTA – morski,
+ADA – granat).
+
+**Nowe w 1.4:** IOTA (Rebased, Move) i Cardano. IOTA: fraza zgodna z IOTA Wallet/Firefly
+(`m/44'/4218'/0'/0'/0'`), import klucza `iotaprivkey1…`, przelewy IOTA i monet Move (USDT0 + własne),
+symulacja każdej transakcji na węźle przed podpisem. Cardano: fraza zgodna z Yoroi/Eternl/Lace (Icarus,
+CIP-1852, 12/15/24 słowa), tokeny natywne (SNEK, DJED, iUSD, USDM + własne), automatyczne minimum ADA
+przy tokenach, podgląd stakingu i nagród, WalletConnect **CIP-34** (`cardano_signTx`, `cardano_signData`,
+odczyt UTxO/salda – np. Minswap) z pełnym przeglądem transakcji dAppa. Pasek sieci zmieścił siedem sieci,
+a przycisk „Wklej” w polu linku WalletConnect jest wyśrodkowany przy prawej krawędzi.
 
 **Nowe w 1.3:** XDC Network (EVM, chainId 50) – konta z frazą zgodną z XDCPay/Ledger (m/44'/550'), import
 z MetaMask (m/44'/60', wykrywany automatycznie), adresy `xdc…`/`0x…`, transakcje EIP-1559, tokeny XRC-20,
@@ -70,10 +79,41 @@ z danymi na łańcuchu.
 | Tokeny | USDC (Circle), WXDC, FXD (Fathom), SRX (StorX) + własne XRC-20; symbol i liczba miejsc porównywane z kontraktem |
 | Historia | wymaga darmowego klucza API Etherscan (XDCScan, `chainid=50`) – Ustawienia |
 
-**Kolejne etapy:** IOTA i Cardano. Uwaga: dAppy IOTA (Rebased) i Cardano (CIP-30) łączą
-się głównie przez rozszerzenia przeglądarki, a nie WalletConnect – tam połączenia z dAppami będą ograniczone.
+### IOTA (od 1.4)
+
+| | |
+|---|---|
+| Fraza | 24 słowa BIP-39, Ed25519 `m/44'/4218'/0'/0'/0'` (IOTA Wallet/Firefly, Nightfly, `@iota/iota-sdk`); import także klucza `iotaprivkey1…` |
+| Adres | `0x` + BLAKE2b-256(klucz publiczny) – 64 znaki szesnastkowe |
+| Transakcje | programowalne (PTB, BCS): `SplitCoins`/`MergeCoins`/`TransferObjects`; podpis z intencją; **symulacja `iota_dryRunTransactionBlock`** przed każdym podpisem, budżet gazu z symulacji |
+| Rotacja klucza | niemożliwa – adres to skrót klucza |
+| Tokeny | USDT0 (Tether przez LayerZero) + własne monety Move po pełnym typie `0x…::moduł::NAZWA`; symbol i miejsca porównywane z `CoinMetadata` |
+| dAppy | ekosystem IOTA używa wyłącznie rozszerzeń przeglądarki (wallet-standard) – **brak WalletConnect**, więc Bastion nie łączy się z dAppami IOTA |
+| Węzeł | `api.mainnet.iota.cafe` (JSON-RPC, bez klucza) – można podać własny |
+
+### Cardano (od 1.4)
+
+| | |
+|---|---|
+| Fraza | 12/15/24 słowa, Icarus BIP32-Ed25519 (CIP-3), konto `m/1852'/1815'/0'` – Yoroi, Eternl, Lace, Typhon, Daedalus (Shelley) |
+| Adresy | bazowy `addr1…` (płatność 0 + stake); saldo i UTxO z 20 adresów zewnętrznych i 20 reszty (jak portfele HD) |
+| Transakcje | CBOR (Conway), dobór wejść (najpierw z wysyłanym tokenem, potem największe ADA), minimum ADA wg `coinsPerUTxOByte`, opłata `a·rozmiar + b` z bieżących parametrów sieci, TTL 2 h |
+| Rotacja klucza | niemożliwa – adres zawiera skróty kluczy |
+| Tokeny | SNEK, DJED, iUSD, USDM + własne (`POLITYKA.NAZWA` w hex); do wysyłki tokenu automatycznie dołączane minimum ADA |
+| dAppy (`cip34:1-764824073`) | `cardano_signTx` (zwraca zestaw świadków jak CIP-30), `cardano_signData` (CIP-8 COSE_Sign1), automatyczne `getUtxos`/`getBalance`/`getCollateral`/`getUsedAddresses`/`getRewardAddresses`/`submitTx`. Przegląd: bilans portfela policzony z UTxO (co wychodzi, co wraca), wyjścia do kontraktów z danymi, collateral, delegowanie, wypłaty nagród, wybicia; **blokowane**: sieć testowa, certyfikaty zarządzania (komitet, DRep), propozycje i wypłaty ze skarbca, „wiadomości” będące transakcjami. Większość dAppów Cardano używa rozszerzeń CIP-30 – działają te, które obsługują WalletConnect (np. Minswap) |
+| Dane | Koios `api.koios.rest` (darmowy limit 5 000 zapytań dziennie; opcjonalny klucz API lub własna instancja) |
 
 ## Zgodność i weryfikacja
+
+* **IOTA** (`tests/xcheck_js/chains_stage3.mjs`): adres z frazy = `@iota/iota-sdk` `Ed25519Keypair.deriveKeypair`;
+  cztery rodzaje przelewów (IOTA z gazu, całe saldo, token z jednej monety, token po scaleniu trzech)
+  **bajt w bajt** z `Transaction.build()`, identyczny skrót i podpis; podpis wiadomości weryfikowany przez SDK.
+* **Cardano** (`chains_stage3.mjs`): xpub konta, adres bazowy, stake i klucze reszty dla fraz 12/24 słów
+  (także z hasłem) = `@emurgo/cardano-serialization-lib`; transakcja z tokenem: identyfikator, oba podpisy,
+  opłata ≥ `min_fee`, wyjścia ≥ `min_ada_for_output`, bilans ADA; CIP-8 weryfikowany przez
+  `cardano-message-signing`. Parser transakcji dAppów testowany na transakcjach zbudowanych przez CSL
+  (swap ze skryptem i collateral, staking z wypłatą, sieć testowa – `tests/data/ada_dapp_txs.json`),
+  a sesja WalletConnect CIP-34 – z oficjalnym `@walletconnect/sign-client` (`dapp_multi.mjs`).
 
 * **XDC** (`chains.mjs`): adresy z obu ścieżek, transakcje EIP-155 i EIP-1559 **bajt w bajt** z `ethers` 6,
   `personal_sign` i EIP-712 (zagnieżdżone struktury, tablice, `int64`, `bytes4`) weryfikowane przez `ethers`.
@@ -168,6 +208,9 @@ Starsze konta LogicSig: 0.004 ALGO (grupa 4 transakcji).
 * XRP Ledger: opłata ~0.000012 XRP; rezerwa 1 XRP + 0,2 XRP za linię zaufania.
 * Hedera: przelew ~0,0001 USD w HBAR; powiązanie tokenu ~0,05 USD. Nowe konto Ed25519 powstaje
   automatycznie przy pierwszym przelewie HBAR na alias klucza (giełdy zwykle wymagają już istniejącego 0.0.x).
+* XDC: przelew ~0,00001 XDC (EIP-1559).
+* IOTA: przelew ~0,005 IOTA (budżet gazu z symulacji; nadwyżka nie jest pobierana).
+* Cardano: przelew ~0,17–0,2 ADA; każde wyjście z tokenem musi zawierać min. ~1–1,5 ADA (wraca do odbiorcy).
 
 ## WalletConnect – konfiguracja
 

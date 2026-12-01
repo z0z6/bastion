@@ -57,6 +57,24 @@ async def main():
         await p.screenshot(path=OUT/'m18-xdc-receive.png', full_page=True)
         p, e = await page_with(b, 'window.__MOCK_REQ__=3;'); errs += e
         await p.wait_for_timeout(2600); await p.screenshot(path=OUT/'m19-wc-request-xdc.png', full_page=True)
+        p, e = await page_with(b); errs += e
+        for n, f in [('IOTA', 'm20-iota-home'), ('ADA', 'm21-ada-home')]:
+            await p.click(f'.netbar >> text={n}'); await p.wait_for_timeout(300); await p.screenshot(path=OUT/(f + '.png'), full_page=True)
+        await p.click('.hero >> text=Wyślij'); await p.wait_for_timeout(200)
+        await p.click('.opt >> text=SNEK'); await p.fill('input.mono', 'addr1qxck39zd0u9rqegnwu9tm7z5h4v8z0dk9u5vksey9t6c3fql0q2pz'); await p.fill('input[inputmode=decimal]', '25000'); await p.wait_for_timeout(300)
+        await p.screenshot(path=OUT/'m22-ada-send.png', full_page=True)
+        await p.click('text=Przejrzyj transakcję'); await p.wait_for_timeout(300); await p.screenshot(path=OUT/'m23-ada-review.png', full_page=True)
+        p, e = await page_with(b); errs += e
+        await p.click('.netbar >> text=ADA'); await p.wait_for_timeout(200); await p.click('.nav >> text=Ochrona'); await p.wait_for_timeout(400)
+        await p.screenshot(path=OUT/'m24-ada-security.png', full_page=True)
+        p, e = await page_with(b); errs += e
+        await p.click('.netbar >> text=IOTA'); await p.wait_for_timeout(300); await p.click('.hero >> text=Odbierz'); await p.wait_for_timeout(300)
+        await p.screenshot(path=OUT/'m25-iota-receive.png', full_page=True)
+        p, e = await page_with(b); errs += e
+        await p.click('.netbar >> text=ADA'); await p.wait_for_timeout(300); await p.click('.hero >> text=Tokeny'); await p.wait_for_timeout(300)
+        await p.screenshot(path=OUT/'m26-ada-tokens.png', full_page=True)
+        p, e = await page_with(b, 'window.__MOCK_REQ__=4;'); errs += e
+        await p.wait_for_timeout(2600); await p.screenshot(path=OUT/'m27-wc-request-ada.png', full_page=True)
         await b.close()
     print('errors:', errs)
 asyncio.run(main())

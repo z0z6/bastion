@@ -106,7 +106,7 @@ label.f{display:block;font-size:var(--fs-caption);color:var(--gray-500);margin:1
 textarea.inp{height:auto;min-height:110px;border-radius:var(--r-card);padding:14px 16px;resize:none;line-height:1.6}
 .inp-wrap{position:relative}
 .inp-wrap .inp{padding-right:72px}
-.inp-wrap .pill{position:absolute;right:6px;top:6px;height:36px;font-size:12px;padding:0 12px}
+.inp-wrap .pill{position:absolute;right:6px;top:50%;transform:translateY(-50%);height:36px;font-size:12px;padding:0 14px;margin:0}
 .field-msg{font-size:var(--fs-caption);margin:6px 4px 0;min-height:14px}
 .field-msg.bad{color:var(--orange-500)}
 
@@ -223,12 +223,17 @@ body.net-xrp{--orange-500:#1F6BE5;--orange-600:#1756C0;--orange-100:#D5E4FC;--or
 body.net-hbar{--orange-500:#0E9B5C;--orange-600:#0A7F4B;--orange-100:#CDEEDD;--orange-50:#EAF7F0}
 .n-algo{--net:#FF5B1F}.n-xlm{--net:#6B4CF5}.n-xrp{--net:#1F6BE5}.n-hbar{--net:#0E9B5C}
 
-.netbar{display:flex;gap:6px;margin:0 0 10px;overflow-x:auto;scrollbar-width:none}
+.netbar{display:flex;gap:5px;margin:0 0 10px;overflow-x:auto;scrollbar-width:none}
 .netbar::-webkit-scrollbar{display:none}
-.netbar .nb{flex:1 1 0;min-width:0;height:34px;border-radius:var(--r-pill);border:1px solid var(--gray-200);background:#fff;color:var(--ink-900);font:600 12px var(--font);display:inline-flex;align-items:center;justify-content:center;gap:5px;padding:0 6px;cursor:pointer}
-.netbar .nb i{width:8px;height:8px;border-radius:50%;background:var(--net);display:block}
+.netbar .nb{flex:1 1 0;min-width:40px;height:42px;border-radius:var(--r-tile);border:1px solid var(--gray-200);background:#fff;color:var(--ink-900);font:600 11px var(--font);display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:0 3px;cursor:pointer;letter-spacing:.01em}
+.netbar .nb i{width:7px;height:7px;border-radius:50%;background:var(--net);display:block}
 .netbar .nb.on{background:var(--ink-900);border-color:var(--ink-900);color:#fff}
+.netbar .nb.on i{box-shadow:0 0 0 1.5px #fff}
 .row-item .ic.net-dot{background:var(--net);color:#fff}
 .acct-pill .dot{background:var(--orange-500)}
 body.net-xdc{--orange-500:#D3336B;--orange-600:#B5235A;--orange-100:#F9D6E2;--orange-50:#FDEFF4}
 .n-xdc{--net:#D3336B}
+body.net-iota{--orange-500:#0B8A8A;--orange-600:#087070;--orange-100:#CBEDEC;--orange-50:#EAF7F7}
+.n-iota{--net:#0B8A8A}
+body.net-ada{--orange-500:#0033AD;--orange-600:#00288A;--orange-100:#D2DCF5;--orange-50:#EDF1FB}
+.n-ada{--net:#0033AD}

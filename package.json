@@ -1,8 +1,8 @@
 {
   "name": "bastion-wallet",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "private": true,
-  "description": "Bastion – kwantoodporny portfel ALGO i USDC (Algorand MainNet)",
+  "description": "Bastion – kwantoodporny portfel ALGO, XLM, XRP, HBAR, XDC, IOTA i ADA",
   "license": "MIT",
   "scripts": {
     "tauri": "tauri",
