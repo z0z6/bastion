@@ -10,6 +10,7 @@ import * as codec from 'ripple-binary-codec';
 import * as kp from 'ripple-keypairs';
 import * as H from '@hiero-ledger/sdk';
 import protoPkg from '@hiero-ledger/proto';
+import * as E from 'ethers';
 
 const { proto } = protoPkg;
 const V = JSON.parse(fs.readFileSync(process.argv[2] || '/tmp/bastion_chain_vectors.json', 'utf8'));
@@ -119,6 +120,28 @@ console.log('Hedera');
   const sm = proto.SignatureMap.decode(Buffer.from(x.message_sigmap, 'base64'));
   const pref = Buffer.from('\x19Hedera Signed Message:\n' + x.message.length + x.message);
   assert.ok(ed.publicKey.verify(pref, sm.sigPair[0].ed25519)); ok('hedera_signMessage (prefiks jak hedera-wallet-connect)');
+}
+
+// ---------------- XDC (EVM) ----------------
+console.log('XDC');
+{
+  const x = V.xdc;
+  const w = E.HDNodeWallet.fromPhrase(x.mnemonic, '', "m/44'/550'/0'/0/0");
+  assert.equal(x.address_xdc_path, w.address); ok("m/44'/550'/0'/0/0 = ethers HDNodeWallet");
+  assert.equal(x.address_xdc_prefixed, 'xdc' + w.address.slice(2)); ok('prefiks xdc + EIP-55');
+  assert.equal(x.address_eth_path, E.HDNodeWallet.fromPhrase(x.mnemonic, '', "m/44'/60'/0'/0/0").address); ok("m/44'/60'/0'/0/0 (MetaMask)");
+  for (const [i, t] of x.txs.entries()) {
+    const tx = E.Transaction.from(t.raw);
+    assert.equal(tx.from, w.address); assert.equal(Number(tx.chainId), 50); assert.equal(tx.hash, t.hash);
+    // ponowne podpisanie przez ethers (RFC 6979) = te same bajty
+    const re = E.Transaction.from({ ...tx.toJSON(), signature: null }); re.signature = w.signingKey.sign(re.unsignedHash);
+    assert.equal(re.serialized, t.raw);
+    ok(`tx ${i}: typ ${tx.type}, nadawca, chainId 50, hash, bajty = ethers`);
+  }
+  assert.equal(E.verifyMessage(x.message, x.message_sig), w.address); ok('personal_sign (EIP-191)');
+  const ty = { ...x.typed.types }; delete ty.EIP712Domain;
+  assert.equal(E.TypedDataEncoder.hash(x.typed.domain, ty, x.typed.message), x.typed_hash); ok('EIP-712 hash (struktury zagnieżdżone, tablice, int64, bytes4, uint256 max)');
+  assert.equal(E.verifyTypedData(x.typed.domain, ty, x.typed.message, x.typed_sig), w.address); ok('podpis EIP-712');
 }
 
 console.log(`\nOK – ${n} sprawdzeń zgodnych z oficjalnymi SDK`);

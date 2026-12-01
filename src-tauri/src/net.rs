@@ -37,6 +37,12 @@ pub struct NodeSettings {
     /// własny Mirror Node (Hedera)
     #[serde(default)]
     pub hedera_mirror_url: String,
+    /// własny węzeł JSON-RPC XDC
+    #[serde(default)]
+    pub xdc_rpc_url: String,
+    /// klucz API Etherscan (V2, chainid 50 = XDCScan) – historia XDC; opcjonalny
+    #[serde(default)]
+    pub xdc_api_key: String,
 }
 
 pub fn validate_url(u: &str) -> Result<(), String> {

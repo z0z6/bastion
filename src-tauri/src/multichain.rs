@@ -1,7 +1,7 @@
 //! Komendy aplikacji dla sieci Stellar / XRP Ledger / Hedera oraz zaufanych tokenów.
 
 use super::*;
-use chains::{hbar, keys, xlm, xrp, xrp_codec, Chain, Keys, Review, Token};
+use chains::{evm, hbar, keys, xlm, xrp, xrp_codec, Chain, Keys, Review, Token};
 
 pub struct ChainDraft {
     pub account_id: String,
@@ -19,6 +19,7 @@ pub enum DraftKind {
     Xlm { tx: Vec<u8>, signer: Use },
     Xrp { txs: Vec<Value>, signer: Use },
     Hbar { body: Vec<u8>, node: u64, signers: Vec<Use>, payer: hbar::Id, start: (i64, i32) },
+    Xdc { tx: evm::Tx },
 }
 
 /// Przygotowane (przejrzane) żądanie dAppa dla sieci innej niż Algorand.
@@ -36,6 +37,8 @@ pub enum WcData {
     HbarSign { body: Vec<u8> },
     HbarExec { items: Vec<hbar::ExtTx>, add_sig: bool, payer: Option<hbar::Id> },
     HbarMsg { msg: Vec<u8> },
+    XdcTx { tx: evm::Tx, send: bool },
+    XdcHash { hash: [u8; 32] },
 }
 
 fn chain_of(v: &AccountView) -> R<Chain> {
@@ -151,6 +154,11 @@ pub async fn chain_import_preview(st: State<'_, AppState>, chain: String, phrase
                     }
                 }
             }
+            Chain::Xdc if crate::algo::mnemonic::normalize_words(&phrase).len() >= 12 => {
+                for a in ["xdc", "eth"] {
+                    out.push((a, chains::import_record(ch, "", &phrase, &pass, Some(a))?));
+                }
+            }
             Chain::Xrp if phrase.chars().filter(|c| c.is_ascii_digit()).count() == 48 => {
                 for a in ["secp", "ed"] {
                     out.push((a, chains::import_record(ch, "", &phrase, "", Some(a))?));
@@ -172,6 +180,11 @@ pub async fn chain_import_preview(st: State<'_, AppState>, chain: String, phrase
             }
             Chain::Xrp => (r.address.clone(), xrp::account_info(&n, &r.address, "validated").await.ok().flatten().is_some()),
             Chain::Xlm => (r.address.clone(), xlm::account(&n, &r.address).await.ok().flatten().is_some()),
+            Chain::Xdc => {
+                let a = evm::parse_address(&r.address)?;
+                let used = evm::nonce(&n, &a).await.unwrap_or(0) > 0 || evm::balance(&n, &a).await.unwrap_or(0) > 0;
+                (r.address.clone(), used)
+            }
         };
         res.push(json!({"alg": alg, "address": addr, "exists": found}));
     }
@@ -368,6 +381,40 @@ pub async fn chain_info(st: State<'_, AppState>, id: String) -> R<Value> {
             out["reserve"] = json!(xrp::drops_to_xrp(reserve));
             out["spendable"] = json!(xrp::drops_to_xrp(bal.saturating_sub(reserve)));
         }
+        Chain::Xdc => {
+            let me = evm::parse_address(&v.address)?;
+            let n = st.net.read().await;
+            let bal = evm::balance(&n, &me).await?;
+            let nonce = evm::nonce(&n, &me).await.unwrap_or(0);
+            drop(n);
+            for t in toks.iter_mut() {
+                let Ok(addr) = evm::parse_address(&t.key) else { continue };
+                let n = st.net.read().await;
+                let Ok(b) = evm::token_balance(&n, &addr, &me).await else { continue };
+                drop(n);
+                let meta = xdc_token_meta(&st, &addr).await;
+                if let Some((sym, dec)) = &meta {
+                    if t.verified && (!sym.eq_ignore_ascii_case(&t.code) || *dec != t.decimals) {
+                        t.warn = Some(format!("Dane w sieci ({sym}, {dec} miejsc) różnią się od listy"));
+                        t.verified = false;
+                    }
+                    t.decimals = *dec;
+                }
+                if b.iter().any(|x| *x != 0) {
+                    t.balance = Some(evm::u256_fmt(&b, t.decimals));
+                    t.held = true;
+                }
+            }
+            out["exists"] = json!(true);
+            out["address"] = json!(evm::to_xdc(&me));
+            out["evm"] = json!(evm::to_0x(&me));
+            out["receive"] = json!(evm::to_xdc(&me));
+            out["balance"] = json!(chains::fmt_units(bal, 18));
+            out["spendable"] = json!(chains::fmt_units(bal, 18));
+            out["nonce"] = json!(nonce);
+            out["protection"] = json!({"state": "eoa", "can_rotate": false, "key_exposed": nonce > 0});
+            out["path"] = json!(if v.alg.as_deref() == Some("eth") { "m/44'/60'/0'/0/0 (MetaMask)" } else if v.alg.as_deref() == Some("key") { "klucz prywatny" } else { "m/44'/550'/0'/0/0 (XDC)" });
+        }
         Chain::Hbar => {
             let acc = hbar_account(&st, &v).await?;
             let Some((hid, a)) = acc else {
@@ -527,6 +574,47 @@ pub async fn chain_history(st: State<'_, AppState>, id: String) -> R<Vec<Value>>
                     ok: meta["TransactionResult"] == "tesSUCCESS",
                 });
             }
+        }
+        Chain::Xdc => {
+            let me = evm::parse_address(&v.address)?;
+            let key = st.net.read().await.settings.xdc_api_key.clone();
+            if key.is_empty() {
+                return Err("HIST_KEY".into());
+            }
+            let n = st.net.read().await;
+            let base = "https://api.etherscan.io/v2/api?chainid=50&module=account";
+            let addr = evm::to_0x(&me);
+            let mut items = vec![];
+            for action in ["txlist", "tokentx"] {
+                let (_, body) = n.http("GET", &format!("{base}&action={action}&address={addr}&page=1&offset=25&sort=desc&apikey={key}"), &[], None).await?;
+                let r: Value = serde_json::from_slice(&body).map_err(|_| "XDCScan: zła odpowiedź")?;
+                if r["status"] != "1" && !r["result"].is_array() {
+                    return Err(format!("XDCScan: {}", r["result"].as_str().or(r["message"].as_str()).unwrap_or("błąd")));
+                }
+                for t in r["result"].as_array().into_iter().flatten() {
+                    let from = t["from"].as_str().unwrap_or("").to_ascii_lowercase();
+                    let to = t["to"].as_str().unwrap_or("").to_ascii_lowercase();
+                    let mine = addr.to_ascii_lowercase();
+                    let val = evm::parse_u256(t["value"].as_str().unwrap_or("0")).unwrap_or([0u8; 32]);
+                    let (asset, dec) = if action == "tokentx" { (t["tokenSymbol"].as_str().unwrap_or("?").to_string(), t["tokenDecimal"].as_str().and_then(|d| d.parse().ok()).unwrap_or(0)) } else { ("XDC".to_string(), 18) };
+                    if action == "txlist" && val.iter().all(|x| *x == 0) {
+                        continue; // wywołania kontraktów bez XDC pokazuje lista tokenów
+                    }
+                    let dir = if from == mine && to == mine { "self" } else if from == mine { "out" } else { "in" };
+                    items.push(HistItem {
+                        id: t["hash"].as_str().unwrap_or("").into(),
+                        dir,
+                        amount: evm::u256_fmt(&val, dec),
+                        asset,
+                        peer: if dir == "out" { to.replacen("0x", "xdc", 1) } else { from.replacen("0x", "xdc", 1) },
+                        time: t["timeStamp"].as_str().and_then(|x| x.parse().ok()).unwrap_or(0),
+                        ok: t["isError"].as_str().map(|e| e == "0").unwrap_or(true),
+                    });
+                }
+            }
+            items.sort_by(|a, b| b.time.cmp(&a.time));
+            items.truncate(30);
+            out = items;
         }
         Chain::Hbar => {
             let Some((hid, _)) = hbar_account(&st, &v).await? else { return Ok(vec![]) };
@@ -799,6 +887,66 @@ pub async fn chain_prepare_send(st: State<'_, AppState>, id: String, to: String,
             dv["draft_id"] = json!(store_cdraft(&st, ChainDraft { account_id: id, created: Instant::now(), kind: DraftKind::Xrp { txs: vec![tx], signer } }));
             Ok(dv)
         }
+        Chain::Xdc => {
+            let me = evm::parse_address(&v.address)?;
+            let dest = evm::parse_address(&to)?;
+            if dest == me {
+                return Err("Nie można wysłać do samego siebie".into());
+            }
+            if memo.is_some() {
+                warnings.push("Sieć XDC nie ma pola memo – pominięto".into());
+            }
+            let n = st.net.read().await;
+            let bal = evm::balance(&n, &me).await?;
+            let fee = evm::fee(&n).await?;
+            let nonce = evm::nonce(&n, &me).await?;
+            let (tx, amount_text, code) = match &token {
+                None => {
+                    let wei = chains::parse_units(&amount, 18)?;
+                    if wei == 0 {
+                        return Err("Niepoprawna kwota".into());
+                    }
+                    let gas = evm::estimate_gas(&n, &me, Some(&dest), wei, &[]).await.unwrap_or(21_000);
+                    let gas = if gas <= 21_000 { 21_000 } else { gas + gas / 5 };
+                    if gas > 21_000 {
+                        warnings.push("Odbiorca to kontrakt – przelew wywoła jego kod".into());
+                    }
+                    if bal < wei + fee.max_price() * gas as u128 {
+                        return Err(format!("Za mało XDC (dostępne {}, opłata maks. {})", chains::fmt_units(bal, 18), chains::fmt_units(fee.max_price() * gas as u128, 18)));
+                    }
+                    (evm::Tx { nonce, gas, to: Some(dest), value: wei, data: vec![], fee: fee.clone() }, chains::fmt_units(wei, 18), "XDC".to_string())
+                }
+                Some(k) => {
+                    let t = token_of(&st, "xdc", k)?;
+                    let ta = evm::parse_address(&t.key)?;
+                    drop(n);
+                    let (sym, dec) = xdc_token_meta(&st, &ta).await.ok_or("Nie udało się pobrać danych tokenu")?;
+                    if t.verified && (!sym.eq_ignore_ascii_case(&t.code) || dec != t.decimals) {
+                        return Err(format!("Dane tokenu w sieci ({sym}, {dec}) nie zgadzają się z listą – przerwano"));
+                    }
+                    let units = chains::parse_units(&amount, dec)?;
+                    if units == 0 {
+                        return Err("Niepoprawna kwota".into());
+                    }
+                    let n = st.net.read().await;
+                    let have = evm::token_balance(&n, &ta, &me).await?;
+                    if evm::u256_to_u128(&have).map(|h| h < units).unwrap_or(false) {
+                        return Err(format!("Za mało {} (dostępne {})", t.code, evm::u256_fmt(&have, dec)));
+                    }
+                    let data = evm::call_transfer(&dest, &evm::u256_from_u128(units));
+                    let est = evm::estimate_gas(&n, &me, Some(&ta), 0, &data).await.map_err(|e| format!("Symulacja przelewu tokenu nie powiodła się: {e}"))?;
+                    let gas = est + est / 5;
+                    if bal < fee.max_price() * gas as u128 {
+                        return Err("Za mało XDC na opłatę".into());
+                    }
+                    (evm::Tx { nonce, gas, to: Some(ta), value: 0, data, fee: fee.clone() }, chains::fmt_units(units, dec), t.code)
+                }
+            };
+            let fee_txt = format!("maks. {} XDC", chains::fmt_units(tx.fee.max_price() * tx.gas as u128, 18));
+            let mut dv = draft_view(&format!("Wyślij {code}"), &v.address, &evm::to_xdc(&dest), &amount_text, &code, fee_txt, &sig_label(ch, Use::Main, v.alg.as_deref()), warnings, 1);
+            dv["draft_id"] = json!(store_cdraft(&st, ChainDraft { account_id: id, created: Instant::now(), kind: DraftKind::Xdc { tx } }));
+            Ok(dv)
+        }
         Chain::Hbar => {
             let dest = hbar::Dest::parse(&to)?;
             if let Some(m) = &memo {
@@ -950,6 +1098,7 @@ pub async fn chain_prepare_trust(st: State<'_, AppState>, id: String, token: Str
             dv["draft_id"] = json!(store_cdraft(&st, ChainDraft { account_id: id, created: Instant::now(), kind: DraftKind::Xrp { txs: vec![tx], signer } }));
             Ok(dv)
         }
+        Chain::Xdc => Err("W sieci XDC tokenu nie trzeba włączać – wystarczy, że jest na liście zaufanych".into()),
         Chain::Hbar => {
             let (hid, a) = hbar_account(&st, &v).await?.ok_or("Konto Hedera jeszcze nie istnieje")?;
             let signer = hbar_signer(&v, &a)?;
@@ -983,6 +1132,9 @@ pub async fn chain_prepare_rotate(st: State<'_, AppState>, id: String) -> R<Valu
     touch(&st)?;
     let v = find_view(&st, &id)?;
     let ch = chain_of(&v)?;
+    if ch == Chain::Xdc {
+        return Err("Konto XDC (EVM) to klucz = adres: sieć nie pozwala wymienić klucza bez zmiany adresu. Gdy pojawią się podpisy postkwantowe, środki przeniesiesz na nowy adres.".into());
+    }
     let rot_hex = v.pub_rot.clone().ok_or("Brak klucza rotacji")?;
     let rot_b = keys::unhex(&rot_hex)?;
     let mut warnings = vec![];
@@ -1030,6 +1182,7 @@ pub async fn chain_prepare_rotate(st: State<'_, AppState>, id: String) -> R<Valu
             dv["draft_id"] = json!(store_cdraft(&st, ChainDraft { account_id: id, created: Instant::now(), kind: DraftKind::Xrp { txs, signer: Use::Main } }));
             Ok(dv)
         }
+        Chain::Xdc => unreachable!(),
         Chain::Hbar => {
             let (hid, a) = hbar_account(&st, &v).await?.ok_or("Konto Hedera jeszcze nie istnieje")?;
             if hbar_signer(&v, &a)? == Use::Rot {
@@ -1081,7 +1234,15 @@ fn hbar_key(k: &Keys, u: Use) -> R<&hbar::HKey> {
     }
 }
 
+fn xdc_key(k: &Keys) -> R<&evm::EKey> {
+    match k {
+        Keys::Xdc { main } => Ok(main),
+        _ => Err("Zły typ klucza".into()),
+    }
+}
+
 enum Signed {
+    Xdc(Vec<u8>),
     Xlm(Vec<u8>),
     Xrp(Vec<xrp::Signed>),
     Hbar { tx: Vec<u8>, node: u64, method: &'static str, mirror_id: String },
@@ -1105,6 +1266,7 @@ pub async fn chain_confirm(app: tauri::AppHandle, st: State<'_, AppState>, draft
         drop(p);
         let r = match d.kind {
             DraftKind::Xlm { tx, signer } => Signed::Xlm(xlm::envelope(&tx, &[], xlm_seed(&k, signer)?.as_slice())),
+            DraftKind::Xdc { tx } => Signed::Xdc(tx.sign(xdc_key(&k)?)?.0),
             DraftKind::Xrp { txs, signer } => Signed::Xrp(txs.into_iter().map(|t| xrp::sign_tx(t, xrp_key(&k, signer)?)).collect::<R<Vec<_>>>()?),
             DraftKind::Hbar { body, node, signers, payer, start } => {
                 let pairs = signers.iter().map(|u| hbar_key(&k, *u)?.sig_pair(&body)).collect::<R<Vec<_>>>()?;
@@ -1119,6 +1281,11 @@ pub async fn chain_confirm(app: tauri::AppHandle, st: State<'_, AppState>, draft
     .map_err(|e| e.to_string())??;
     let n = st.net.read().await;
     match signed {
+        Signed::Xdc(raw) => {
+            let h = evm::send_raw(&n, &raw).await?;
+            let r = evm::wait(&n, &h).await?;
+            Ok(json!({"txid": h, "status": r}))
+        }
         Signed::Xlm(env) => {
             let h = xlm::submit(&n, &env).await?;
             Ok(json!({"txid": h, "status": "ok"}))
@@ -1203,6 +1370,12 @@ pub async fn token_lookup(st: State<'_, AppState>, chain: String, key: String) -
             let domain = a["Domain"].as_str().and_then(|d| keys::unhex(d).ok()).and_then(|b| String::from_utf8(b).ok()).unwrap_or_default();
             Token { chain, key: k.clone(), code: xrp_codec::currency_label(c), name: if domain.is_empty() { format!("emitent {}", short(i)) } else { domain }, decimals: 15, verified: false }
         }
+        "xdc" => {
+            drop(n);
+            let a = evm::parse_address(&k)?;
+            let (sym, dec) = xdc_token_meta(&st, &a).await.ok_or("Pod tym adresem nie ma tokenu XRC-20")?;
+            Token { chain, key: k, code: sym, name: "token XRC-20".into(), decimals: dec, verified: false }
+        }
         "hbar" => {
             drop(n);
             let (sym, dec, kind) = hbar_token_meta(&st, &k).await.ok_or("Token nie istnieje w sieci Hedera")?;
@@ -1264,6 +1437,7 @@ pub fn chain_validate(chain: String, addr: String) -> R<String> {
         Chain::Xlm => xlm::parse_destination(&addr).map(|_| addr.trim().to_string()),
         Chain::Xrp => xrp_codec::decode_account(&addr).map(|_| addr.trim().to_string()),
         Chain::Hbar => hbar::Dest::parse(&addr).map(|d| d.text()),
+        Chain::Xdc => evm::parse_address(&addr).map(|a| evm::to_xdc(&a)),
     }
 }
 
@@ -1277,6 +1451,7 @@ pub async fn caip10(st: &AppState, v: &AccountView) -> R<String> {
         "algo" => Ok(format!("{}:{}", wc::CHAIN, v.address)),
         "xlm" => Ok(format!("{}:{}", xlm::CAIP2, v.address)),
         "xrp" => Ok(format!("{}:{}", xrp::CAIP2, v.address)),
+        "xdc" => Ok(format!("{}:{}", evm::CAIP2, evm::to_0x(&evm::parse_address(&v.address)?))),
         "hbar" => {
             let (id, _) = hbar_account(st, v).await?.ok_or("Konto Hedera jeszcze nie istnieje – zasil je przed połączeniem z dAppem")?;
             Ok(format!("{}:{id}", hbar::CAIP2))
@@ -1304,7 +1479,38 @@ async fn find_session_account(st: &AppState, topic: &str, caip: &str) -> R<Accou
         }
         return Err("Konto nie należy do portfela".into());
     }
+    if ch == Chain::Xdc {
+        let a = evm::parse_address(addr)?;
+        return views.into_iter().find(|v| v.chain == "xdc" && evm::parse_address(&v.address).ok() == Some(a)).ok_or_else(|| "Konto nie należy do portfela".into());
+    }
     views.into_iter().find(|v| v.chain == ch.id() && v.address == addr).ok_or_else(|| "Konto nie należy do portfela".into())
+}
+
+/// Metadane tokenu XRC-20 (pamięć podręczna).
+async fn xdc_token_meta(st: &AppState, a: &[u8; 20]) -> Option<(String, u32)> {
+    let key = format!("xdc:{}", evm::to_0x(a));
+    if let Some((s, d, _)) = st.htok.lock().unwrap().get(&key).cloned() {
+        return Some((s, d));
+    }
+    let n = st.net.read().await;
+    let m = evm::token_meta(&n, a).await.ok()?;
+    st.htok.lock().unwrap().insert(key, (m.0.clone(), m.1, "xrc20".into()));
+    Some(m)
+}
+
+fn caip_eip155(addr: &str) -> String {
+    match evm::parse_address(addr) {
+        Ok(a) => format!("{}:{}", evm::CAIP2, evm::to_0x(&a)),
+        Err(_) => String::new(),
+    }
+}
+
+async fn xdc_session_account(st: &AppState, topic: &str, addr: Option<&str>) -> R<AccountView> {
+    let caip = match addr {
+        Some(a) => caip_eip155(a),
+        None => st.wc.session_caip10(topic).into_iter().find(|c| c.starts_with("eip155:50:")).ok_or("Brak konta XDC w sesji")?,
+    };
+    find_session_account(st, topic, &caip).await
 }
 
 fn review_out(id: &str, req: &wc::Request, rv: &Review, extra: Value) -> Value {
@@ -1450,6 +1656,74 @@ pub async fn wc_review_chain(st: &AppState, id: &str, req: &wc::Request) -> R<Va
             rv.fees = "0 HBAR".into();
             (v, rv, signer, WcData::HbarMsg { msg: hbar::message_prefixed(m) }, json!({"message": true}))
         }
+        "eth_sendTransaction" | "eth_signTransaction" => {
+            let tx0 = p.get(0).ok_or("Brak transakcji")?;
+            let v = xdc_session_account(st, &req.topic, tx0["from"].as_str()).await?;
+            let me = evm::parse_address(&v.address)?;
+            let dt = evm::parse_dapp_tx(tx0, &me)?;
+            let meta = match dt.to {
+                Some(t) if dt.data.len() >= 4 => xdc_token_meta(st, &t).await,
+                _ => None,
+            };
+            let n = n_lock().await;
+            let mut rv = evm::review_tx(&dt, &me, &|a| if Some(*a) == dt.to { meta.clone() } else { None });
+            // symulacja na węźle
+            let mut sim_failure = None;
+            if let Some(to) = dt.to {
+                if let Err(e) = evm::eth_call(&n, Some(&me), &to, dt.value, &dt.data).await {
+                    sim_failure = Some(e.replace("XDC: ", ""));
+                }
+            }
+            let gas = match dt.gas {
+                Some(g) => g,
+                None => match evm::estimate_gas(&n, &me, dt.to.as_ref(), dt.value, &dt.data).await {
+                    Ok(g) => g + g / 5,
+                    Err(e) => {
+                        sim_failure.get_or_insert(e.replace("XDC: ", ""));
+                        300_000
+                    }
+                },
+            };
+            if gas > 15_000_000 {
+                rv.blockers.push("Limit gazu przekracza 15 mln – zablokowano".into());
+            }
+            let fee = evm::fee(&n).await?;
+            let nonce = evm::nonce(&n, &me).await?;
+            let bal = evm::balance(&n, &me).await?;
+            let max_cost = fee.max_price() * gas as u128;
+            if bal < max_cost + dt.value {
+                rv.warnings.push(format!("Za mało XDC na kwotę i opłatę (dostępne {})", chains::fmt_units(bal, 18)));
+            }
+            rv.fees = format!("maks. {} XDC", chains::fmt_units(max_cost, 18));
+            let send = req.method == "eth_sendTransaction";
+            let tx = evm::Tx { nonce, gas, to: dt.to, value: dt.value, data: dt.data, fee };
+            (v, rv, Use::Main, WcData::XdcTx { tx, send }, json!({"submit": send, "sim_failure": sim_failure}))
+        }
+        "personal_sign" => {
+            let a0 = p.get(0).and_then(|x| x.as_str()).unwrap_or("");
+            let a1 = p.get(1).and_then(|x| x.as_str()).unwrap_or("");
+            // kolejność: [wiadomość, adres]; część dAppów odwraca
+            let (msg_s, addr) = if evm::parse_address(a0).is_ok() && evm::parse_address(a1).is_err() { (a1, a0) } else { (a0, a1) };
+            let v = xdc_session_account(st, &req.topic, Some(addr)).await?;
+            let msg = if let Some(h) = msg_s.strip_prefix("0x") { keys::unhex(h).unwrap_or_else(|_| msg_s.as_bytes().to_vec()) } else { msg_s.as_bytes().to_vec() };
+            let k = evm::keccak(&[format!("\x19Ethereum Signed Message:\n{}", msg.len()).as_bytes(), &msg]);
+            let mut rv = Review::default();
+            rv.lines.push(chains::Line::op(1, "Podpis wiadomości (EIP-191) – bez transakcji, bez opłat"));
+            let text = String::from_utf8(msg.clone()).unwrap_or_else(|_| format!("0x{}", keys::hex(&msg)));
+            rv.lines.push(chains::Line::kv("Treść", &text.chars().take(400).collect::<String>()));
+            if msg.len() == 32 && String::from_utf8(msg.clone()).is_err() {
+                rv.warnings.push("Wiadomość to 32-bajtowy skrót – nie wiesz, co podpisujesz".into());
+            }
+            rv.fees = "0 XDC".into();
+            (v, rv, Use::Main, WcData::XdcHash { hash: k }, json!({"message": true}))
+        }
+        "eth_signTypedData_v4" | "eth_signTypedData" => {
+            let addr = p.get(0).and_then(|x| x.as_str()).unwrap_or("");
+            let v = xdc_session_account(st, &req.topic, Some(addr)).await?;
+            let td = evm::typed_data(p.get(1).ok_or("Brak danych do podpisu")?)?;
+            let rv = evm::review_typed(&td);
+            (v, rv, Use::Main, WcData::XdcHash { hash: td.hash }, json!({"message": true}))
+        }
         m => return Err(format!("Nieobsługiwana metoda {m}")),
     };
     let _ = ch;
@@ -1529,6 +1803,12 @@ pub async fn wc_sign_chain(app: &tauri::AppHandle, st: &AppState, id: &str, _req
             let (hid, _) = hbar_account(st, &find_view(st, &pend.account_id)?).await?.ok_or("Konto Hedera nie istnieje")?;
             hbar::review_body(&items[0].body, &hid, &|_| None).blockers
         }
+        WcData::XdcTx { tx, .. } => {
+            let v = find_view(st, &pend.account_id)?;
+            let me = evm::parse_address(&v.address)?;
+            let dt = evm::DappTx { to: tx.to, value: tx.value, data: tx.data.clone(), gas: Some(tx.gas) };
+            evm::review_tx(&dt, &me, &|_| None).blockers
+        }
         _ => vec![],
     };
     if !blockers.is_empty() {
@@ -1572,6 +1852,20 @@ pub async fn wc_sign_chain(app: &tauri::AppHandle, st: &AppState, id: &str, _req
             WcData::HbarSign { body } => {
                 let pair = hbar_key(k.as_ref().unwrap(), pend.signer)?.sig_pair(&body)?;
                 Ok(json!({"signatureMap": hbar::signature_map_b64(&[pair])}))
+            }
+            WcData::XdcTx { tx, send } => {
+                let (raw, h) = tx.sign(xdc_key(k.as_ref().unwrap())?)?;
+                if send {
+                    let hash = evm::send_raw(&n, &raw).await?;
+                    Ok(json!(hash))
+                } else {
+                    let _ = h;
+                    Ok(json!(format!("0x{}", keys::hex(&raw))))
+                }
+            }
+            WcData::XdcHash { hash } => {
+                let sig = xdc_key(k.as_ref().unwrap())?.sig65(&hash)?;
+                Ok(json!(format!("0x{}", keys::hex(&sig))))
             }
             WcData::HbarMsg { msg } => {
                 let pair = hbar_key(k.as_ref().unwrap(), pend.signer)?.sig_pair(&msg)?;

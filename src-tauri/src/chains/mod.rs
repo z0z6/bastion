@@ -10,6 +10,7 @@
 //! * każda transakcja od dAppa jest dekodowana i przeglądana; operacje przejmujące
 //!   kontrolę nad kontem są blokowane.
 
+pub mod evm;
 pub mod hbar;
 pub mod keys;
 pub mod proto;
@@ -108,6 +109,7 @@ pub enum Chain {
     Xlm,
     Xrp,
     Hbar,
+    Xdc,
 }
 
 impl Chain {
@@ -116,6 +118,7 @@ impl Chain {
             "xlm" => Ok(Chain::Xlm),
             "xrp" => Ok(Chain::Xrp),
             "hbar" => Ok(Chain::Hbar),
+            "xdc" => Ok(Chain::Xdc),
             _ => Err(format!("Nieobsługiwana sieć: {s}")),
         }
     }
@@ -124,6 +127,7 @@ impl Chain {
             Chain::Xlm => "xlm",
             Chain::Xrp => "xrp",
             Chain::Hbar => "hbar",
+            Chain::Xdc => "xdc",
         }
     }
     pub fn name(&self) -> &'static str {
@@ -131,6 +135,7 @@ impl Chain {
             Chain::Xlm => "Stellar",
             Chain::Xrp => "XRP Ledger",
             Chain::Hbar => "Hedera",
+            Chain::Xdc => "XDC Network",
         }
     }
     pub fn ticker(&self) -> &'static str {
@@ -138,6 +143,7 @@ impl Chain {
             Chain::Xlm => "XLM",
             Chain::Xrp => "XRP",
             Chain::Hbar => "HBAR",
+            Chain::Xdc => "XDC",
         }
     }
     pub fn caip2(&self) -> &'static str {
@@ -145,10 +151,11 @@ impl Chain {
             Chain::Xlm => xlm::CAIP2,
             Chain::Xrp => xrp::CAIP2,
             Chain::Hbar => hbar::CAIP2,
+            Chain::Xdc => evm::CAIP2,
         }
     }
     pub fn from_caip2(c: &str) -> Option<Chain> {
-        [Chain::Xlm, Chain::Xrp, Chain::Hbar].into_iter().find(|x| x.caip2() == c)
+        [Chain::Xlm, Chain::Xrp, Chain::Hbar, Chain::Xdc].into_iter().find(|x| x.caip2() == c)
     }
 }
 
@@ -187,6 +194,10 @@ pub fn curated() -> Vec<Token> {
         t("hbar", "0.0.456858", "USDC", "USD Coin (Circle)", 6),
         t("hbar", "0.0.834116", "HBARX", "Stader HBARX", 8),
         t("hbar", "0.0.731861", "SAUCE", "SaucerSwap", 6),
+        t("xdc", "0xfA2958CB79b0491CC627c1557F441eF849Ca8eb1", "USDC", "USD Coin (Circle)", 6),
+        t("xdc", "0x951857744785E80e2De051c32EE7b25f9c458C42", "WXDC", "Wrapped XDC", 18),
+        t("xdc", "0x49d3f7543335cf38Fa10889CCFF10207e22110B5", "FXD", "Fathom Dollar", 18),
+        t("xdc", "0x5D5f074837f5d4618B3916ba74De1Bf9662a3fEd", "SRX", "StorX", 18),
     ]
 }
 
@@ -217,6 +228,7 @@ pub fn normalize_token_key(chain: &str, key: &str) -> Result<String, String> {
             Ok(format!("{cur}.{iss}"))
         }
         "hbar" => Ok(hbar::Id::parse(k)?.to_string()),
+        "xdc" => Ok(evm::to_0x(&evm::parse_address(k)?)),
         _ => Err("Nieznana sieć".into()),
     }
 }
@@ -228,6 +240,7 @@ pub enum Keys {
     Xlm { main: SecretBuf, rot: Option<SecretBuf> },
     Xrp { main: xrp::XKey, rot: xrp::XKey },
     Hbar { main: hbar::HKey, rot: hbar::HKey },
+    Xdc { main: evm::EKey },
 }
 
 fn pass_of(rec: &AccountRec) -> String {
@@ -261,6 +274,8 @@ pub fn keys_of(rec: &AccountRec) -> Result<Keys, String> {
             let main = if rec.alg.as_deref() == Some("secp") { hbar::HKey::ecdsa(SecretBuf::from_slice(secret))? } else { hbar::HKey::ed(SecretBuf::from_slice(secret)) };
             Ok(Keys::Hbar { main, rot: hbar::rot_from_raw(secret) })
         }
+        (Chain::Xdc, "bip39") => Ok(Keys::Xdc { main: evm::from_bip39(secret, &pass, rec.alg.as_deref() == Some("eth"))? }),
+        (Chain::Xdc, "evm-key") => Ok(Keys::Xdc { main: evm::EKey::new(SecretBuf::from_slice(secret))? }),
         _ => Err("Nieznany rodzaj klucza".into()),
     }
 }
@@ -299,6 +314,14 @@ pub fn make_record(chain: Chain, label: &str, kind: &str, secret: SecretBuf, pas
             rec.pub_rot = Some(rot.public_hex());
             rec.alg = Some(if main.alg == hbar::Alg::Ed { "ed" } else { "secp" }.into());
         }
+        Keys::Xdc { main } => {
+            rec.address = evm::to_xdc(&main.address);
+            rec.pub_main = Some(keys::hex(&main.public));
+            rec.pub_rot = None; // konto EOA: klucza nie da się oddzielić od adresu
+            if rec.alg.is_none() {
+                rec.alg = Some("xdc".into());
+            }
+        }
     }
     Ok(rec)
 }
@@ -329,6 +352,16 @@ pub fn import_record(chain: Chain, label: &str, input: &str, pass: &str, alg: Op
             }
             Err("Podaj frazę BIP-39, ziarno rodzinne s… albo liczby tajne Xaman (8×6 cyfr)".into())
         }
+        Chain::Xdc => {
+            let h = s.trim_start_matches("0x");
+            if h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit()) {
+                let mut b = keys::unhex(h)?;
+                let sb = SecretBuf::from_slice(&b);
+                zeroize::Zeroize::zeroize(&mut b);
+                return make_record(chain, label, "evm-key", sb, "", Some("key"));
+            }
+            Err("Podaj frazę BIP-39 (12/24 słowa) albo klucz prywatny (64 znaki hex)".into())
+        }
         Chain::Hbar => {
             let (k, a) = hbar::parse_private(s)?;
             make_record(chain, label, "hbar-key", k, "", Some(if a == hbar::Alg::Ed { "ed" } else { "secp" }))
@@ -351,6 +384,7 @@ pub fn backup_of(rec: &AccountRec) -> Result<serde_json::Value, String> {
             v
         }
         "hbar-key" => serde_json::json!({"kind": "secret", "text": keys::hex(secret)}),
+        "evm-key" => serde_json::json!({"kind": "secret", "text": format!("0x{}", keys::hex(secret))}),
         _ => return Err("Nieznany rodzaj klucza".into()),
     })
 }

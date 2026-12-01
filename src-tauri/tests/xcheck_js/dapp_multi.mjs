@@ -15,7 +15,7 @@ const { uri, approval } = await client.connect({
     stellar: { chains: ['stellar:pubnet'], methods: ['stellar_signXDR', 'stellar_signAndSubmitXDR'], events: [] },
     xrpl: { chains: ['xrpl:0'], methods: ['xrpl_signTransaction'], events: [] },
     hedera: { chains: ['hedera:mainnet', 'hedera:testnet'], methods: ['hedera_getNodeAddresses', 'hedera_signMessage'], events: ['chainChanged'] },
-    eip155: { chains: ['eip155:295'], methods: ['eth_sendTransaction'], events: [] },
+    eip155: { chains: ['eip155:50', 'eip155:295'], methods: ['eth_sendTransaction', 'personal_sign', 'wallet_switchEthereumChain'], events: ['chainChanged'] },
   },
 });
 fs.writeFileSync(uriFile, uri);
@@ -23,7 +23,7 @@ console.log('URI zapisany');
 const s = await approval();
 const ns = s.namespaces;
 console.log('SESJA OK:', JSON.stringify(Object.fromEntries(Object.entries(ns).map(([k, v]) => [k, v.accounts]))));
-if (!ns.stellar || !ns.xrpl || !ns.hedera || ns.eip155) { console.log('złe przestrzenie nazw'); process.exit(1); }
+if (!ns.stellar || !ns.xrpl || !ns.hedera || !ns.eip155 || ns.eip155.chains.join() !== 'eip155:50') { console.log('złe przestrzenie nazw'); process.exit(1); }
 const nodes = await client.request({ topic: s.topic, chainId: 'hedera:mainnet', request: { method: 'hedera_getNodeAddresses', params: undefined } });
 console.log('węzły Hedera:', nodes.nodes.length);
 const acc = ns.stellar.accounts[0];
@@ -32,7 +32,15 @@ console.log('stellar_signXDR:', JSON.stringify(r1));
 const xa = ns.xrpl.accounts[0].split(':')[2];
 const r2 = await client.request({ topic: s.topic, chainId: 'xrpl:0', request: { method: 'xrpl_signTransaction', params: { tx_json: { TransactionType: 'Payment', Account: xa, Destination: 'rGm7WCVp9gb4jZHWTEtGUr4dd74z2XuWhE', Amount: '1' }, submit: false } } });
 console.log('xrpl_signTransaction:', JSON.stringify(r2));
+const sw = await client.request({ topic: s.topic, chainId: 'eip155:50', request: { method: 'wallet_switchEthereumChain', params: [{ chainId: '0x32' }] } });
+console.log('przełączenie na 0x32:', sw);
+let swBad = false;
+try { await client.request({ topic: s.topic, chainId: 'eip155:50', request: { method: 'wallet_switchEthereumChain', params: [{ chainId: '0x1' }] } }); } catch (e) { swBad = true; }
+console.log('przełączenie na 0x1 odrzucone:', swBad);
+const ea = ns.eip155.accounts[0].split(':')[2];
+const r3 = await client.request({ topic: s.topic, chainId: 'eip155:50', request: { method: 'personal_sign', params: ['0x48656c6c6f', ea] } });
+console.log('personal_sign:', r3);
 let refused = false;
 try { await client.request({ topic: s.topic, chainId: 'eip155:295', request: { method: 'eth_sendTransaction', params: [] } }); } catch (e) { refused = true; }
-console.log('EVM odrzucone:', refused);
-process.exit(r1.signedXDR === 'U0lHTkVE' && r2.tx_json && nodes.nodes.length > 10 ? 0 : 1);
+console.log('Hedera EVM (295) odrzucone:', refused);
+process.exit(r1.signedXDR === 'U0lHTkVE' && r2.tx_json && nodes.nodes.length > 10 && sw === null && swBad && r3 === '0xabcd' && refused ? 0 : 1);

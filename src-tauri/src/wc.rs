@@ -10,7 +10,9 @@
 //!   - stellar:pubnet – `stellar_signXDR`, `stellar_signAndSubmitXDR`, `stellar_signMessage`,
 //!   - xrpl:0 – `xrpl_signTransaction`,
 //!   - hedera:mainnet – `hedera_signTransaction`, `hedera_signAndExecuteTransaction`,
-//!     `hedera_executeTransaction`, `hedera_signMessage`, `hedera_getNodeAddresses`.
+//!     `hedera_executeTransaction`, `hedera_signMessage`, `hedera_getNodeAddresses`,
+//!   - eip155:50 (XDC) – `eth_sendTransaction`, `eth_signTransaction`, `personal_sign`,
+//!     `eth_signTypedData_v4`, `wallet_switchEthereumChain` (tylko 0x32).
 //! TLS relaya używa tej samej konfiguracji co węzeł (X25519MLKEM768, wbudowane CA).
 //! Klucze sesji pozwalają tylko rozmawiać z dAppem – każdy podpis i tak wymaga hasła.
 
@@ -40,6 +42,12 @@ pub const NAMESPACES: &[(&str, &str, &[&str], &[&str])] = &[
         "hedera",
         "hedera:mainnet",
         &["hedera_signTransaction", "hedera_signAndExecuteTransaction", "hedera_executeTransaction", "hedera_signMessage", "hedera_getNodeAddresses"],
+        &["chainChanged", "accountsChanged"],
+    ),
+    (
+        "eip155",
+        "eip155:50",
+        &["eth_sendTransaction", "eth_signTransaction", "personal_sign", "eth_signTypedData_v4", "eth_signTypedData", "wallet_switchEthereumChain"],
         &["chainChanged", "accountsChanged"],
     ),
 ];
@@ -473,6 +481,15 @@ impl Wc {
                 };
                 if !allowed || !in_session {
                     self.respond_error(topic, &sym, id, 5101, "Nieobsługiwana metoda lub sieć", 1109);
+                    return;
+                }
+                if rm == "wallet_switchEthereumChain" {
+                    let want = r["params"][0]["chainId"].as_str().unwrap_or("").to_ascii_lowercase();
+                    if want == "0x32" {
+                        self.publish(topic, &sym, &json!({"id": id, "jsonrpc": "2.0", "result": null}), FIVE_MIN * 3, 1109);
+                    } else {
+                        self.respond_error(topic, &sym, id, 4902, "Bastion obsługuje tylko XDC MainNet (0x32)", 1109);
+                    }
                     return;
                 }
                 if rm == "hedera_getNodeAddresses" {
@@ -939,11 +956,12 @@ pub mod tests {
         assert!(p.unsupported.is_none(), "{:?}", p.unsupported);
         let mut names: Vec<&str> = p.namespaces.iter().map(|n| n.ns.as_str()).collect();
         names.sort();
-        assert_eq!(names, vec!["hedera", "stellar", "xrpl"]);
+        assert_eq!(names, vec!["eip155", "hedera", "stellar", "xrpl"]);
         let accs = vec![
             "stellar:pubnet:GDRXE2BQUC3AZNPVFSCEZ76NJ3WWL25FYFK6RGZGIEKWE4SOOHSUJUJ6".to_string(),
             "xrpl:0:rGm7WCVp9gb4jZHWTEtGUr4dd74z2XuWhE".to_string(),
             "hedera:mainnet:0.0.4242424".to_string(),
+            "eip155:50:0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed".to_string(),
         ];
         w.approve(&p.id, &accs, &json!({"name":"Bastion","description":"t","url":"https://x","icons":[]})).unwrap();
         let mut seen = vec![];
@@ -955,13 +973,14 @@ pub mod tests {
                 match r.method.as_str() {
                     "stellar_signXDR" => { assert_eq!(r.chain, "stellar:pubnet"); w.answer(&r.id, Ok(json!({"signedXDR": "U0lHTkVE", "signerAddress": accs[0]}))); }
                     "xrpl_signTransaction" => { assert_eq!(r.chain, "xrpl:0"); w.answer(&r.id, Ok(json!({"tx_json": {"hash": "AB"}}))); }
+                    "personal_sign" => { assert_eq!(r.chain, "eip155:50"); w.answer(&r.id, Ok(json!("0xabcd"))); }
                     m => panic!("nieoczekiwane żądanie {m}"),
                 }
             }
-            if seen.len() >= 2 { break; }
+            if seen.len() >= 3 { break; }
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
-        assert_eq!(seen.len(), 2, "nie dotarły oba żądania");
+        assert_eq!(seen.len(), 3, "nie dotarły wszystkie żądania");
         tokio::time::sleep(Duration::from_secs(4)).await;
         let topic = w.sessions()[0].topic.clone();
         w.disconnect(&topic);

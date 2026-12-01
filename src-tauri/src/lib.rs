@@ -1102,6 +1102,13 @@ async fn set_settings(st: State<'_, AppState>, settings: net::NodeSettings) -> R
             return Err("Ten węzeł nie należy do XRP Ledger MainNet".into());
         }
     }
+    net::validate_url(&settings.xdc_rpc_url)?;
+    if !settings.xdc_rpc_url.is_empty() {
+        chains::evm::chain_id_ok(&probe).await?;
+    }
+    if !settings.xdc_api_key.is_empty() && (settings.xdc_api_key.len() > 64 || !settings.xdc_api_key.chars().all(|c| c.is_ascii_alphanumeric())) {
+        return Err("Klucz API Etherscan/XDCScan ma postać liter i cyfr".into());
+    }
     if !settings.hedera_mirror_url.is_empty() {
         let v = chains::hbar::mirror(&probe, "/api/v1/tokens/0.0.456858").await?.unwrap_or(Value::Null);
         if v["symbol"].as_str() != Some("USDC") {
@@ -1629,7 +1636,7 @@ async fn swap_confirm(app: tauri::AppHandle, st: State<'_, AppState>, draft_id: 
 // =====================================================================
 
 fn wc_meta() -> Value {
-    json!({"name": "Bastion", "description": "Portfel Algorand (Falcon-1024), Stellar, XRP Ledger i Hedera", "url": "https://github.com/z0z6/bastion", "icons": []})
+    json!({"name": "Bastion", "description": "Portfel Algorand (Falcon-1024), Stellar, XRP Ledger, Hedera i XDC", "url": "https://github.com/z0z6/bastion", "icons": []})
 }
 
 #[tauri::command]

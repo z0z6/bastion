@@ -135,8 +135,61 @@ fn hbar_vectors() -> Value {
     })
 }
 
+fn xdc_vectors() -> Value {
+    let e = ent(M24);
+    let k = evm::from_bip39(e.as_slice(), "", false).unwrap();
+    let ke = evm::from_bip39(e.as_slice(), "", true).unwrap();
+    let usdc = evm::parse_address("0xfA2958CB79b0491CC627c1557F441eF849Ca8eb1").unwrap();
+    let dst = evm::parse_address("xdc5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed").unwrap();
+    let txs = vec![
+        evm::Tx { nonce: 0, gas: 21_000, to: Some(dst), value: 1_500_000_000_000_000_000, data: vec![], fee: evm::Fee::Legacy { gas_price: 12_500_000_000 } },
+        evm::Tx { nonce: 7, gas: 65_000, to: Some(usdc), value: 0, data: evm::call_transfer(&dst, &evm::u256_from_u128(2_500_000)), fee: evm::Fee::Eip1559 { max_fee: 25_000_000_000, max_priority: 1_000_000_000 } },
+        evm::Tx { nonce: 300, gas: 250_000, to: Some(dst), value: 12345, data: vec![0xde, 0xad, 0xbe, 0xef], fee: evm::Fee::Eip1559 { max_fee: 30_000_000_000, max_priority: 0 } },
+    ];
+    let out: Vec<Value> = txs
+        .iter()
+        .map(|t| {
+            let (raw, h) = t.sign(&k).unwrap();
+            json!({"raw": format!("0x{}", keys::hex(&raw)), "hash": format!("0x{}", keys::hex(&h))})
+        })
+        .collect();
+    let msg = "Zaloguj się do XSwap ✓";
+    let typed = json!({
+        "types": {
+            "EIP712Domain": [{"name": "name", "type": "string"}, {"name": "version", "type": "string"}, {"name": "chainId", "type": "uint256"}, {"name": "verifyingContract", "type": "address"}],
+            "Person": [{"name": "name", "type": "string"}, {"name": "wallets", "type": "address[]"}],
+            "Mail": [{"name": "from", "type": "Person"}, {"name": "to", "type": "Person[]"}, {"name": "contents", "type": "string"}, {"name": "amount", "type": "uint256"}, {"name": "delta", "type": "int64"}, {"name": "tag", "type": "bytes4"}, {"name": "ok", "type": "bool"}, {"name": "blob", "type": "bytes"}]
+        },
+        "primaryType": "Mail",
+        "domain": {"name": "Ether Mail", "version": "1", "chainId": 50, "verifyingContract": "0xCcCCccccCCCCcCCCCCCcCcCccCcCCCcCcccccccC"},
+        "message": {
+            "from": {"name": "Cow", "wallets": ["0xCD2a3d9F938E13CD947Ec05AbC7FE734Df8DD826", "0xDeaDbeefdEAdbeefdEadbEEFdeadbeEFdEaDbeeF"]},
+            "to": [{"name": "Bob", "wallets": ["0xbBbBBBBbbBBBbbbBbbBbbbbBBbBbbbbBbBbbBBbB"]}],
+            "contents": "Hello, Bob!", "amount": "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+            "delta": -42, "tag": "0xdeadbeef", "ok": true, "blob": "0x0102"
+        }
+    });
+    let td = evm::typed_data(&typed).unwrap();
+    let me = k.address;
+    let appr = evm::DappTx { to: Some(usdc), value: 0, data: { let mut d = evm::SEL_APPROVE.to_vec(); d.extend_from_slice(&[0u8; 12]); d.extend_from_slice(&dst); d.extend_from_slice(&[0xff; 32]); d }, gas: None };
+    let rv = evm::review_tx(&appr, &me, &|_| Some(("USDC".into(), 6)));
+    assert!(rv.warnings.iter().any(|w| w.contains("Nieograniczone")));
+    let deploy = evm::DappTx { to: None, value: 0, data: vec![0x60], gas: None };
+    assert!(!evm::review_tx(&deploy, &me, &|_| None).blockers.is_empty());
+    assert!(evm::parse_dapp_tx(&json!({"from": evm::to_0x(&me), "to": evm::to_0x(&dst), "authorizationList": []}), &me).is_err());
+    assert!(evm::parse_dapp_tx(&json!({"from": evm::to_0x(&me), "to": evm::to_0x(&dst), "chainId": "0x1"}), &me).is_err());
+    json!({
+        "mnemonic": M24,
+        "address_xdc_path": evm::to_0x(&k.address), "address_xdc_prefixed": evm::to_xdc(&k.address),
+        "address_eth_path": evm::to_0x(&ke.address),
+        "txs": out,
+        "message": msg, "message_sig": format!("0x{}", keys::hex(&k.personal_sign(msg.as_bytes()).unwrap())),
+        "typed": typed, "typed_hash": format!("0x{}", keys::hex(&td.hash)), "typed_sig": format!("0x{}", keys::hex(&k.sig65(&td.hash).unwrap())),
+    })
+}
+
 #[test]
 fn export_chain_vectors() {
-    let v = json!({"xlm": xlm_vectors(), "xrp": xrp_vectors(), "hbar": hbar_vectors()});
+    let v = json!({"xlm": xlm_vectors(), "xrp": xrp_vectors(), "hbar": hbar_vectors(), "xdc": xdc_vectors()});
     std::fs::write("/tmp/bastion_chain_vectors.json", serde_json::to_string_pretty(&v).unwrap()).unwrap();
 }
