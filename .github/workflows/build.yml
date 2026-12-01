@@ -31,16 +31,18 @@ jobs:
         run: cargo test --lib
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - name: Weryfikacja krzyżowa z algosdk, SDK Stellar/XRPL/Hedera i oficjalnym SDK WalletConnect
+      - name: Weryfikacja krzyżowa z algosdk, SDK Stellar/XRPL/Hedera/IOTA, CSL i oficjalnym SDK WalletConnect
         run: |
           mkdir -p /tmp/xc && cd /tmp/xc && npm init -y > /dev/null
           npm i algosdk@3.9.0 @walletconnect/utils @walletconnect/relay-auth @walletconnect/sign-client ws@8 \
                 @stellar/stellar-sdk@17 stellar-hd-wallet xrpl@5 ripple-binary-codec ripple-keypairs @xrplf/secret-numbers \
-                @hiero-ledger/sdk @hiero-ledger/proto ethers@6
+                @hiero-ledger/sdk @hiero-ledger/proto ethers@6 \
+                @iota/iota-sdk @scure/bip39 @emurgo/cardano-serialization-lib-nodejs @emurgo/cardano-message-signing-nodejs
           cp "$GITHUB_WORKSPACE"/src-tauri/tests/xcheck_js/*.mjs .
           node pq.mjs /tmp/bastion_pq_vectors.json
           node wc.mjs /tmp/bastion_wc_vectors.json
           node chains.mjs /tmp/bastion_chain_vectors.json
+          node chains_stage3.mjs /tmp/bastion_chain_vectors.json
           node mock_relay.mjs > relay.log 2>&1 &
           sleep 1
           timeout 120 node dapp.mjs > dapp.log 2>&1 &
@@ -49,7 +51,7 @@ jobs:
           cd "$GITHUB_WORKSPACE/src-tauri"
           BASTION_WC_RELAY=ws://127.0.0.1:8787 cargo test --lib wc::tests::e2e_mock_relay -- --ignored --nocapture --exact
           wait $DAPP; cat /tmp/xc/dapp.log
-          # sesja wielosieciowa: Stellar + XRPL + Hedera (EVM odrzucone)
+          # sesja wielosieciowa: Stellar + XRPL + Hedera + XDC + Cardano (EVM 295 odrzucone)
           (cd /tmp/xc && timeout 120 node dapp_multi.mjs > dapp_multi.log 2>&1) &
           DAPP2=$!
           sleep 5
