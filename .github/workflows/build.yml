@@ -36,7 +36,7 @@ jobs:
           mkdir -p /tmp/xc && cd /tmp/xc && npm init -y > /dev/null
           npm i algosdk@3.9.0 @walletconnect/utils @walletconnect/relay-auth @walletconnect/sign-client ws@8 \
                 @stellar/stellar-sdk@17 stellar-hd-wallet xrpl@5 ripple-binary-codec ripple-keypairs @xrplf/secret-numbers \
-                @hiero-ledger/sdk @hiero-ledger/proto
+                @hiero-ledger/sdk @hiero-ledger/proto ethers@6
           cp "$GITHUB_WORKSPACE"/src-tauri/tests/xcheck_js/*.mjs .
           node pq.mjs /tmp/bastion_pq_vectors.json
           node wc.mjs /tmp/bastion_wc_vectors.json
