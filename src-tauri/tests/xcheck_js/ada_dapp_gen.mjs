@@ -2,14 +2,15 @@
 // Użycie: node ada_dapp_gen.mjs /tmp/bastion_chain_vectors.json > ../data/ada_dapp_txs.json
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
-import { mnemonicToEntropy } from '@scure/bip39';
-import { wordlist } from '@scure/bip39/wordlists/english';
+import { Mnemonic } from 'ethers';
+// entropia BIP-39 z frazy (ethers jest już instalowany w CI dla XDC)
+const mnemonicToEntropy = (m) => Buffer.from(Mnemonic.fromPhrase(m).entropy.slice(2), 'hex');
 const require = createRequire(import.meta.url);
 const C = require('@emurgo/cardano-serialization-lib-nodejs');
 const V = JSON.parse(fs.readFileSync(process.argv[2] || '/tmp/bastion_chain_vectors.json', 'utf8'));
 const a = V.ada.accounts[1];
 const H = (i) => (0x80000000 + i) >>> 0;
-const acct = C.Bip32PrivateKey.from_bip39_entropy(mnemonicToEntropy(a.mnemonic, wordlist), Buffer.from('')).derive(H(1852)).derive(H(1815)).derive(H(0)).to_public();
+const acct = C.Bip32PrivateKey.from_bip39_entropy(mnemonicToEntropy(a.mnemonic), Buffer.from('')).derive(H(1852)).derive(H(1815)).derive(H(0)).to_public();
 const payH = acct.derive(0).derive(0).to_raw_key().hash();
 const stkH = acct.derive(2).derive(0).to_raw_key().hash();
 const me = C.BaseAddress.new(1, C.Credential.from_keyhash(payH), C.Credential.from_keyhash(stkH)).to_address();

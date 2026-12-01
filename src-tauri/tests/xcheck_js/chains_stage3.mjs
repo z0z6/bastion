@@ -7,8 +7,9 @@ import { Ed25519Keypair } from '@iota/iota-sdk/keypairs/ed25519';
 import { Transaction, Inputs } from '@iota/iota-sdk/transactions';
 import { verifyTransactionSignature, verifyPersonalMessageSignature } from '@iota/iota-sdk/verify';
 import { fromBase64 } from '@iota/iota-sdk/utils';
-import { mnemonicToEntropy } from '@scure/bip39';
-import { wordlist } from '@scure/bip39/wordlists/english';
+import { Mnemonic } from 'ethers';
+// entropia BIP-39 z frazy (ethers jest już instalowany w CI dla XDC)
+const mnemonicToEntropy = (m) => Buffer.from(Mnemonic.fromPhrase(m).entropy.slice(2), 'hex');
 
 const require = createRequire(import.meta.url);
 const C = require('@emurgo/cardano-serialization-lib-nodejs');
@@ -65,7 +66,7 @@ console.log('Cardano');
   const x = V.ada;
   const H = (i) => (0x80000000 + i) >>> 0;
   for (const a of x.accounts) {
-    const ent = mnemonicToEntropy(a.mnemonic, wordlist);
+    const ent = mnemonicToEntropy(a.mnemonic);
     const root = C.Bip32PrivateKey.from_bip39_entropy(ent, Buffer.from(a.pass, 'utf8'));
     const acct = root.derive(H(1852)).derive(H(1815)).derive(H(0));
     const pub = acct.to_public();
