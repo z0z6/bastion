@@ -1109,6 +1109,23 @@ async fn set_settings(st: State<'_, AppState>, settings: net::NodeSettings) -> R
     if !settings.xdc_api_key.is_empty() && (settings.xdc_api_key.len() > 64 || !settings.xdc_api_key.chars().all(|c| c.is_ascii_alphanumeric())) {
         return Err("Klucz API Etherscan/XDCScan ma postać liter i cyfr".into());
     }
+    net::validate_url(&settings.iota_rpc_url)?;
+    if !settings.iota_rpc_url.is_empty() {
+        let m = chains::iota::coin_meta(&probe, "0x25afeacdd3b0e757ae40aa4b9852261003e1dffeeb37d2c4f2904bb809807ac9::usdt0::USDT0").await.map_err(|_| "Ten węzeł nie należy do IOTA MainNet".to_string())?;
+        if m.0 != "USDT0" {
+            return Err("Ten węzeł nie należy do IOTA MainNet".into());
+        }
+    }
+    net::validate_url(&settings.koios_url)?;
+    if settings.koios_api_key.len() > 2000 || !settings.koios_api_key.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)) {
+        return Err("Klucz API Koios ma postać tokenu (litery, cyfry, . _ -)".into());
+    }
+    if !settings.koios_url.is_empty() || !settings.koios_api_key.is_empty() {
+        let g = chains::ada::koios(&probe, "GET", "/genesis", None).await?;
+        if g.get(0).map(|x| chains::ada::num(&x["networkmagic"])) != Some(764824073) {
+            return Err("Ta instancja Koios nie należy do Cardano MainNet".into());
+        }
+    }
     if !settings.hedera_mirror_url.is_empty() {
         let v = chains::hbar::mirror(&probe, "/api/v1/tokens/0.0.456858").await?.unwrap_or(Value::Null);
         if v["symbol"].as_str() != Some("USDC") {
@@ -1636,7 +1653,7 @@ async fn swap_confirm(app: tauri::AppHandle, st: State<'_, AppState>, draft_id: 
 // =====================================================================
 
 fn wc_meta() -> Value {
-    json!({"name": "Bastion", "description": "Portfel Algorand (Falcon-1024), Stellar, XRP Ledger, Hedera i XDC", "url": "https://github.com/z0z6/bastion", "icons": []})
+    json!({"name": "Bastion", "description": "Portfel Algorand (Falcon-1024), Stellar, XRP Ledger, Hedera, XDC, IOTA i Cardano", "url": "https://github.com/z0z6/bastion", "icons": []})
 }
 
 #[tauri::command]
@@ -1646,9 +1663,13 @@ fn wc_pair(st: State<AppState>, uri: String) -> R<()> {
 }
 
 #[tauri::command]
-fn wc_poll(st: State<AppState>) -> R<Value> {
+async fn wc_poll(st: State<'_, AppState>) -> R<Value> {
     touch(&st)?;
     st.wc.ensure();
+    for r in st.wc.take_auto() {
+        let res = multichain::ada_wc_auto(&st, &r).await;
+        st.wc.reply(&r, res);
+    }
     Ok(json!({
         "status": st.wc.status(),
         "proposals": st.wc.proposals(),

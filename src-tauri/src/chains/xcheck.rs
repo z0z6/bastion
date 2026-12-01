@@ -188,8 +188,165 @@ fn xdc_vectors() -> Value {
     })
 }
 
+fn iota_vectors() -> Value {
+    let e = ent(M24);
+    let k = iota::from_bip39(e.as_slice(), "");
+    let me = k.address;
+    let to = iota::parse_address("0x25afeacdd3b0e757ae40aa4b9852261003e1dffeeb37d2c4f2904bb809807ac9").unwrap();
+    let coin = |n: u8| iota::ObjRef { id: [n; 32], version: 1000 + n as u64, digest: [n.wrapping_mul(7); 32] };
+    let gas = iota::Gas { payment: vec![coin(1), coin(2)], price: 1000, budget: 5_000_000 };
+    let specs = vec![
+        iota::Transfer::Iota { amount: 1_234_567_890, all: false },
+        iota::Transfer::Iota { amount: 0, all: true },
+        iota::Transfer::Coin { coins: vec![coin(3)], amount: 42 },
+        iota::Transfer::Coin { coins: vec![coin(4), coin(5), coin(6)], amount: 1_000_000 },
+    ];
+    let txs: Vec<Value> = specs
+        .iter()
+        .map(|t| {
+            let b = iota::build_transfer(&me, &to, t, &gas);
+            json!({"bytes": data_encoding::BASE64.encode(&b), "digest": iota::tx_digest(&b), "sig": k.sign_tx(&b)})
+        })
+        .collect();
+    let coins: Vec<Value> = (1u8..=6)
+        .map(|n| {
+            let c = coin(n);
+            json!({"objectId": iota::to_str(&c.id), "version": c.version, "digest": bs58::encode(c.digest).into_string()})
+        })
+        .collect();
+    json!({
+        "mnemonic": M24, "address": iota::to_str(&me), "to": iota::to_str(&to),
+        "coins": coins,
+        "txs": txs,
+        "personal_sig": k.sign_personal(b"Bastion"),
+    })
+}
+
+fn ada_vectors() -> Value {
+    let mut out = vec![];
+    for (m, pass) in [(M12, ""), (M24, ""), (M24, "tajne")] {
+        let e = ent(m);
+        let a = ada::account_from_bip39(e.as_slice(), pass);
+        let x = a.xpub();
+        let w = ada::Wallet::from_xpub(&x).unwrap();
+        out.push(json!({"mnemonic": m, "pass": pass, "xpub": x.hex(), "base0": ada::addr_text(&w.base0), "stake": ada::addr_text(&w.stake_addr()),
+            "pay1_5": keys::hex(&a.derive(1).derive(5).public())}));
+    }
+    // transakcja: 2 wejścia (ADA i token), wysyłka tokenu + reszta
+    let e = ent(M24);
+    let acct = ada::Acct { xprv: ada::account_from_bip39(e.as_slice(), "") };
+    let w = ada::Wallet::from_xpub(&acct.xprv.xpub()).unwrap();
+    let k1 = acct.key(0, 1).public();
+    let addr1 = ada::base_address(&ada::key_hash(&k1), &w.stake);
+    let pol: [u8; 28] = keys::unhex("279c909f348e533da5808898f87f9a14bb2c3dfbbacccd631d927a3f").unwrap().try_into().unwrap();
+    let mut tv = ada::Val::ada(1_400_000);
+    tv.assets.entry(pol).or_default().insert(b"SNEK".to_vec(), 5000);
+    let u = vec![
+        ada::Utxo { tx: [0x11; 32], ix: 0, addr: w.base0.clone(), val: ada::Val::ada(25_000_000) },
+        ada::Utxo { tx: [0x22; 32], ix: 3, addr: addr1.clone(), val: tv },
+    ];
+    let p = ada::Params { a: 44, b: 155381, per_byte: 4310, max_size: 16384 };
+    let to = ada::parse_address(out[0]["base0"].as_str().unwrap()).unwrap();
+    let mut sv = ada::Val::ada(0);
+    sv.assets.entry(pol).or_default().insert(b"SNEK".to_vec(), 1234);
+    let pl = ada::plan_send(&u, &to, &sv, false, &w.base0, &p, 150_000_000).unwrap();
+    let body = pl.body();
+    let h = ada::tx_id(&body);
+    let wits: Vec<([u8; 32], [u8; 64])> = pl.signers.iter().map(|kh| { let k = acct.find(kh).unwrap(); (k.public(), k.sign(&h)) }).collect();
+    let tx = ada::tx_bytes(&body, &wits);
+    assert_eq!(pl.fee, p.a * tx.len() as u64 + p.b);
+    // przegląd tej samej transakcji jako „od dAppa”
+    let d = ada::parse_tx(&tx).unwrap();
+    assert_eq!(d.body_hash, h);
+    let mut owned = std::collections::BTreeMap::new();
+    for x in &u {
+        owned.insert((x.tx, x.ix), (x.addr.clone(), x.val.clone()));
+    }
+    let (rv, signers) = ada::review(&d, &w, &owned, &Default::default());
+    assert!(rv.blockers.is_empty());
+    assert_eq!(signers.len(), 2);
+    let sk = acct.key(0, 0);
+    let (cose, key) = ada::sign_data(&sk, &w.base0, b"Bastion login 42");
+    json!({
+        "accounts": out,
+        "tx": keys::hex(&tx), "tx_id": keys::hex(&h), "fee": pl.fee, "min_ada_token": pl.outputs[0].1.coin,
+        "review_out": rv.out,
+        "sign_data": {"cose": cose, "key": key, "address": keys::hex(&w.base0), "payload": keys::hex(b"Bastion login 42")},
+    })
+}
+
 #[test]
 fn export_chain_vectors() {
-    let v = json!({"xlm": xlm_vectors(), "xrp": xrp_vectors(), "hbar": hbar_vectors(), "xdc": xdc_vectors()});
+    let v = json!({"xlm": xlm_vectors(), "xrp": xrp_vectors(), "hbar": hbar_vectors(), "xdc": xdc_vectors(), "iota": iota_vectors(), "ada": ada_vectors()});
     std::fs::write("/tmp/bastion_chain_vectors.json", serde_json::to_string_pretty(&v).unwrap()).unwrap();
+}
+
+/// Transakcje „od dAppa” zbudowane przez CSL (tests/xcheck_js/ada_dapp_gen.mjs).
+#[test]
+fn ada_dapp_txs_from_csl() {
+    let d: Value = serde_json::from_str(include_str!("../../tests/data/ada_dapp_txs.json")).unwrap();
+    let e = ent(M24);
+    let acct = ada::account_from_bip39(e.as_slice(), "");
+    let w = ada::Wallet::from_xpub(&acct.xpub()).unwrap();
+    assert_eq!(ada::addr_text(&w.base0), d["me"].as_str().unwrap());
+    let mut owned = std::collections::BTreeMap::new();
+    for (k, v) in d["owned"].as_object().unwrap() {
+        let (h, i) = k.split_once('#').unwrap();
+        let h: [u8; 32] = keys::unhex(h).unwrap().try_into().unwrap();
+        owned.insert((h, i.parse::<u32>().unwrap()), (ada::parse_address(v[0].as_str().unwrap()).unwrap(), ada::Val::ada(v[1].as_u64().unwrap())));
+    }
+    let pay0 = *w.pay.iter().find(|(_, x)| **x == (0, 0)).unwrap().0;
+    let txs = d["txs"].as_array().unwrap();
+    let parse = |i: usize| {
+        let t = ada::parse_tx(&keys::unhex(txs[i]["tx"].as_str().unwrap()).unwrap()).unwrap();
+        assert_eq!(keys::hex(&t.body_hash), txs[i]["hash"].as_str().unwrap());
+        t
+    };
+    // 1: swap ze skryptem
+    let t = parse(0);
+    let (rv, signers) = ada::review(&t, &w, &owned, &Default::default());
+    assert!(rv.blockers.is_empty(), "{:?}", rv.blockers);
+    assert_eq!(signers, vec![pay0]);
+    assert_eq!(rv.out[0], ("ADA".to_string(), "52.7".to_string()));
+    assert!(rv.lines.iter().any(|l| l.flags.iter().any(|f| f == "kontrakt")));
+    assert!(rv.lines.iter().any(|l| l.detail.contains("Spalenie")));
+    assert!(rv.lines.iter().any(|l| l.detail.contains("collateral")));
+    // 2: staking – potrzebny klucz stake
+    let t = parse(1);
+    let (rv, signers) = ada::review(&t, &w, &owned, &Default::default());
+    assert!(rv.blockers.is_empty());
+    assert!(signers.contains(&w.stake) && signers.contains(&pay0));
+    assert!(rv.lines.iter().any(|l| l.title.starts_with("Delegowanie do puli pool1")));
+    assert!(rv.lines.iter().any(|l| l.detail.contains("nagród")));
+    // 3: sieć testowa, nic naszego
+    let t = parse(2);
+    let (rv, signers) = ada::review(&t, &w, &owned, &Default::default());
+    assert!(!rv.blockers.is_empty());
+    assert!(signers.is_empty());
+}
+
+/// Rekordy sejfu IOTA/Cardano: utworzenie, klucze, kopia zapasowa, ponowny import.
+#[test]
+fn iota_ada_records_roundtrip() {
+    let r = make_record(Chain::Iota, "t", "bip39", ent(M24), "", None).unwrap();
+    let v = iota_vectors();
+    assert_eq!(r.address, v["address"].as_str().unwrap());
+    let b = backup_of(&r).unwrap();
+    assert_eq!(b["words"].as_array().unwrap().len(), 24);
+    // klucz prywatny iotaprivkey1… → ten sam adres
+    let Keys::Iota { main } = keys_of(&r).unwrap() else { panic!() };
+    let mut raw = vec![0u8];
+    raw.extend_from_slice(&keys::slip10_ed25519(keys::bip39_seed(ent(M24).as_slice(), "").as_slice(), iota::PATH).as_slice()[..32]);
+    let priv_b32 = ada::bech32("iotaprivkey", &raw);
+    let r2 = import_record(Chain::Iota, "t", &priv_b32, "", None).unwrap();
+    assert_eq!(r2.address, iota::to_str(&main.address));
+    assert_eq!(backup_of(&r2).unwrap()["text"].as_str().unwrap(), priv_b32);
+    // Cardano: 15 słów (Yoroi) też działa
+    let a = make_record(Chain::Ada, "t", "bip39", ent(M24), "", None).unwrap();
+    assert!(a.address.starts_with("addr1"));
+    assert_eq!(a.address, ada_vectors()["accounts"][1]["base0"].as_str().unwrap());
+    let m15 = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon address";
+    let a15 = import_record(Chain::Ada, "t", m15, "", None).unwrap();
+    assert!(a15.address.starts_with("addr1"));
+    assert!(import_record(Chain::Ada, "t", "ed25519_sk1abc", "", None).is_err());
 }

@@ -1,4 +1,4 @@
-//! Sieci dodatkowe: Stellar (XLM), XRP Ledger (XRP), Hedera (HBAR).
+//! Sieci dodatkowe: Stellar (XLM), XRP Ledger (XRP), Hedera (HBAR), XDC, IOTA, Cardano (ADA).
 //!
 //! Model bezpieczeństwa (żadna z tych sieci nie ma jeszcze podpisów postkwantowych):
 //! * osobna fraza BIP-39 na każde konto/sieć, przechowywana wyłącznie w sejfie Bastion
@@ -10,8 +10,10 @@
 //! * każda transakcja od dAppa jest dekodowana i przeglądana; operacje przejmujące
 //!   kontrolę nad kontem są blokowane.
 
+pub mod ada;
 pub mod evm;
 pub mod hbar;
+pub mod iota;
 pub mod keys;
 pub mod proto;
 pub mod xlm;
@@ -23,6 +25,7 @@ mod xcheck;
 use crate::secure::SecretBuf;
 use crate::wallet::{AccountRec, Hex};
 use serde::{Deserialize, Serialize};
+use zeroize::Zeroize;
 
 // ---------------- przegląd transakcji ----------------
 
@@ -110,6 +113,8 @@ pub enum Chain {
     Xrp,
     Hbar,
     Xdc,
+    Iota,
+    Ada,
 }
 
 impl Chain {
@@ -119,6 +124,8 @@ impl Chain {
             "xrp" => Ok(Chain::Xrp),
             "hbar" => Ok(Chain::Hbar),
             "xdc" => Ok(Chain::Xdc),
+            "iota" => Ok(Chain::Iota),
+            "ada" => Ok(Chain::Ada),
             _ => Err(format!("Nieobsługiwana sieć: {s}")),
         }
     }
@@ -128,6 +135,8 @@ impl Chain {
             Chain::Xrp => "xrp",
             Chain::Hbar => "hbar",
             Chain::Xdc => "xdc",
+            Chain::Iota => "iota",
+            Chain::Ada => "ada",
         }
     }
     pub fn name(&self) -> &'static str {
@@ -136,6 +145,8 @@ impl Chain {
             Chain::Xrp => "XRP Ledger",
             Chain::Hbar => "Hedera",
             Chain::Xdc => "XDC Network",
+            Chain::Iota => "IOTA",
+            Chain::Ada => "Cardano",
         }
     }
     pub fn ticker(&self) -> &'static str {
@@ -144,6 +155,8 @@ impl Chain {
             Chain::Xrp => "XRP",
             Chain::Hbar => "HBAR",
             Chain::Xdc => "XDC",
+            Chain::Iota => "IOTA",
+            Chain::Ada => "ADA",
         }
     }
     pub fn caip2(&self) -> &'static str {
@@ -152,10 +165,12 @@ impl Chain {
             Chain::Xrp => xrp::CAIP2,
             Chain::Hbar => hbar::CAIP2,
             Chain::Xdc => evm::CAIP2,
+            Chain::Iota => "iota:mainnet",
+            Chain::Ada => ada::CAIP2,
         }
     }
     pub fn from_caip2(c: &str) -> Option<Chain> {
-        [Chain::Xlm, Chain::Xrp, Chain::Hbar, Chain::Xdc].into_iter().find(|x| x.caip2() == c)
+        [Chain::Xlm, Chain::Xrp, Chain::Hbar, Chain::Xdc, Chain::Ada].into_iter().find(|x| x.caip2() == c)
     }
 }
 
@@ -164,7 +179,8 @@ impl Chain {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Token {
     pub chain: String,
-    /// identyfikator: ASA (algo), KOD-EMITENT (xlm), WALUTA.EMITENT (xrp), 0.0.N (hbar)
+    /// identyfikator: ASA (algo), KOD-EMITENT (xlm), WALUTA.EMITENT (xrp), 0.0.N (hbar), 0x… (xdc),
+    /// 0x…::moduł::NAZWA (iota), POLITYKA.NAZWA_HEX (ada)
     pub key: String,
     pub code: String,
     pub name: String,
@@ -198,6 +214,11 @@ pub fn curated() -> Vec<Token> {
         t("xdc", "0x951857744785E80e2De051c32EE7b25f9c458C42", "WXDC", "Wrapped XDC", 18),
         t("xdc", "0x49d3f7543335cf38Fa10889CCFF10207e22110B5", "FXD", "Fathom Dollar", 18),
         t("xdc", "0x5D5f074837f5d4618B3916ba74De1Bf9662a3fEd", "SRX", "StorX", 18),
+        t("iota", "0x25afeacdd3b0e757ae40aa4b9852261003e1dffeeb37d2c4f2904bb809807ac9::usdt0::USDT0", "USDT0", "USDT0 (Tether, LayerZero)", 6),
+        t("ada", "279c909f348e533da5808898f87f9a14bb2c3dfbbacccd631d927a3f.534e454b", "SNEK", "Snek", 0),
+        t("ada", "8db269c3ec630e06ae29f74bc39edd1f87c819f1056206e879a1cd61.446a65644d6963726f555344", "DJED", "Djed (COTI)", 6),
+        t("ada", "f66d78b4a3cb3d37afa0ec36461e51ecbde00f26c8f0a68f94b69880.69555344", "iUSD", "Indigo USD", 6),
+        t("ada", "c48cbb3d5e57ed56e276bc45f99ab39abe94e6cd7ac39fb402da47ad.0014df105553444d", "USDM", "USDM (Moneta)", 6),
     ]
 }
 
@@ -229,6 +250,14 @@ pub fn normalize_token_key(chain: &str, key: &str) -> Result<String, String> {
         }
         "hbar" => Ok(hbar::Id::parse(k)?.to_string()),
         "xdc" => Ok(evm::to_0x(&evm::parse_address(k)?)),
+        "iota" => {
+            let n = iota::normalize_coin_type(k)?;
+            if n == iota::IOTA_TYPE {
+                return Err("IOTA nie jest tokenem".into());
+            }
+            Ok(n)
+        }
+        "ada" => ada::normalize_token(k),
         _ => Err("Nieznana sieć".into()),
     }
 }
@@ -241,6 +270,8 @@ pub enum Keys {
     Xrp { main: xrp::XKey, rot: xrp::XKey },
     Hbar { main: hbar::HKey, rot: hbar::HKey },
     Xdc { main: evm::EKey },
+    Iota { main: iota::IKey },
+    Ada { acct: ada::Acct },
 }
 
 fn pass_of(rec: &AccountRec) -> String {
@@ -276,6 +307,9 @@ pub fn keys_of(rec: &AccountRec) -> Result<Keys, String> {
         }
         (Chain::Xdc, "bip39") => Ok(Keys::Xdc { main: evm::from_bip39(secret, &pass, rec.alg.as_deref() == Some("eth"))? }),
         (Chain::Xdc, "evm-key") => Ok(Keys::Xdc { main: evm::EKey::new(SecretBuf::from_slice(secret))? }),
+        (Chain::Iota, "bip39") => Ok(Keys::Iota { main: iota::from_bip39(secret, &pass) }),
+        (Chain::Iota, "iota-key") => Ok(Keys::Iota { main: iota::IKey::new(SecretBuf::from_slice(secret)) }),
+        (Chain::Ada, "bip39") => Ok(Keys::Ada { acct: ada::Acct { xprv: ada::account_from_bip39(secret, &pass) } }),
         _ => Err("Nieznany rodzaj klucza".into()),
     }
 }
@@ -322,6 +356,20 @@ pub fn make_record(chain: Chain, label: &str, kind: &str, secret: SecretBuf, pas
                 rec.alg = Some("xdc".into());
             }
         }
+        Keys::Iota { main } => {
+            rec.address = iota::to_str(&main.address);
+            rec.pub_main = Some(keys::hex(&main.public));
+            rec.pub_rot = None; // adres = skrót klucza: rotacja niemożliwa
+            rec.alg = Some("ed".into());
+        }
+        Keys::Ada { acct } => {
+            let x = acct.xprv.xpub();
+            let w = ada::Wallet::from_xpub(&x)?;
+            rec.address = ada::addr_text(&w.base0);
+            rec.pub_main = Some(x.hex()); // klucz publiczny konta (xpub) – adresy bez sejfu
+            rec.pub_rot = None;
+            rec.alg = Some("ed".into());
+        }
     }
     Ok(rec)
 }
@@ -362,6 +410,27 @@ pub fn import_record(chain: Chain, label: &str, input: &str, pass: &str, alg: Op
             }
             Err("Podaj frazę BIP-39 (12/24 słowa) albo klucz prywatny (64 znaki hex)".into())
         }
+        Chain::Iota => {
+            if s.starts_with("iotaprivkey1") {
+                let (hrp, mut b) = ada::bech32_decode(s)?;
+                if hrp != "iotaprivkey" || b.len() != 33 || b[0] != 0 {
+                    b.zeroize();
+                    return Err("Obsługiwany jest klucz Ed25519 (iotaprivkey1…)".into());
+                }
+                let sb = SecretBuf::from_slice(&b[1..]);
+                b.zeroize();
+                return make_record(chain, label, "iota-key", sb, "", None);
+            }
+            let h = s.trim_start_matches("0x");
+            if h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit()) {
+                let mut b = keys::unhex(h)?;
+                let sb = SecretBuf::from_slice(&b);
+                b.zeroize();
+                return make_record(chain, label, "iota-key", sb, "", None);
+            }
+            Err("Podaj frazę BIP-39 (12/24 słowa) albo klucz prywatny iotaprivkey1…".into())
+        }
+        Chain::Ada => Err("Podaj frazę odzyskiwania (12, 15 lub 24 słowa) z Yoroi, Eternl, Lace lub Daedalus".into()),
         Chain::Hbar => {
             let (k, a) = hbar::parse_private(s)?;
             make_record(chain, label, "hbar-key", k, "", Some(if a == hbar::Alg::Ed { "ed" } else { "secp" }))
@@ -385,6 +454,13 @@ pub fn backup_of(rec: &AccountRec) -> Result<serde_json::Value, String> {
         }
         "hbar-key" => serde_json::json!({"kind": "secret", "text": keys::hex(secret)}),
         "evm-key" => serde_json::json!({"kind": "secret", "text": format!("0x{}", keys::hex(secret))}),
+        "iota-key" => {
+            let mut b = vec![0u8];
+            b.extend_from_slice(secret);
+            let t = ada::bech32("iotaprivkey", &b);
+            b.zeroize();
+            serde_json::json!({"kind": "secret", "text": t})
+        }
         _ => return Err("Nieznany rodzaj klucza".into()),
     })
 }

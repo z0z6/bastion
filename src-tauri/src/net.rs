@@ -43,6 +43,15 @@ pub struct NodeSettings {
     /// klucz API Etherscan (V2, chainid 50 = XDCScan) – historia XDC; opcjonalny
     #[serde(default)]
     pub xdc_api_key: String,
+    /// własny węzeł JSON-RPC IOTA
+    #[serde(default)]
+    pub iota_rpc_url: String,
+    /// własna instancja Koios (Cardano)
+    #[serde(default)]
+    pub koios_url: String,
+    /// klucz API Koios (opcjonalny – wyższe limity)
+    #[serde(default)]
+    pub koios_api_key: String,
 }
 
 pub fn validate_url(u: &str) -> Result<(), String> {

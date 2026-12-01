@@ -50,7 +50,29 @@ pub const NAMESPACES: &[(&str, &str, &[&str], &[&str])] = &[
         &["eth_sendTransaction", "eth_signTransaction", "personal_sign", "eth_signTypedData_v4", "eth_signTypedData", "wallet_switchEthereumChain"],
         &["chainChanged", "accountsChanged"],
     ),
+    (
+        "cip34",
+        "cip34:1-764824073",
+        &[
+            "cardano_signTx",
+            "cardano_signData",
+            "cardano_getBalance",
+            "cardano_getUtxos",
+            "cardano_getCollateral",
+            "cardano_submitTx",
+            "cardano_getUsedAddresses",
+            "cardano_getUnusedAddresses",
+            "cardano_getChangeAddress",
+            "cardano_getRewardAddress",
+            "cardano_getRewardAddresses",
+            "cardano_getNetworkId",
+        ],
+        &["chainChanged", "accountsChanged"],
+    ),
 ];
+
+/// Metody CIP-30 obsługiwane automatycznie z dostępem do sieci (bez okna potwierdzenia).
+pub const ADA_AUTO: &[&str] = &["cardano_getBalance", "cardano_getUtxos", "cardano_getCollateral", "cardano_submitTx"];
 
 fn ns_of(name: &str) -> Option<&'static (&'static str, &'static str, &'static [&'static str], &'static [&'static str])> {
     NAMESPACES.iter().find(|n| n.0 == name)
@@ -492,6 +514,27 @@ impl Wc {
                     }
                     return;
                 }
+                if chain.starts_with("cip34:") && !ADA_AUTO.contains(&rm.as_str()) && rm != "cardano_signTx" && rm != "cardano_signData" {
+                    // adresy wynikają z konta udostępnionego w sesji (cip34:…:<stake>-<adres>)
+                    let acc = self.session_caip10(topic).into_iter().find(|a| a.starts_with(&format!("{chain}:")));
+                    let Some(acc) = acc else {
+                        self.respond_error(topic, &sym, id, 5101, "Brak konta Cardano w sesji", 1109);
+                        return;
+                    };
+                    let tail = acc.rsplit(':').next().unwrap_or("");
+                    let (stake, base) = tail.split_once('-').unwrap_or(("", ""));
+                    let hx = |b: &str| crate::chains::ada::bech32_decode(b).map(|x| HEXLOWER.encode(&x.1)).unwrap_or_default();
+                    let result = match rm.as_str() {
+                        "cardano_getNetworkId" => json!(1),
+                        "cardano_getUsedAddresses" => json!([hx(base)]),
+                        "cardano_getUnusedAddresses" => json!([]),
+                        "cardano_getChangeAddress" => json!(hx(base)),
+                        "cardano_getRewardAddress" => json!(hx(stake)),
+                        _ => json!([hx(stake)]),
+                    };
+                    self.publish(topic, &sym, &json!({"id": id, "jsonrpc": "2.0", "result": result}), FIVE_MIN * 3, 1109);
+                    return;
+                }
                 if rm == "hedera_getNodeAddresses" {
                     let nodes: Vec<String> = crate::chains::hbar::NODES.iter().map(|(_, n)| format!("0.0.{n}")).collect();
                     self.publish(topic, &sym, &json!({"id": id, "jsonrpc": "2.0", "result": {"nodes": nodes}}), FIVE_MIN * 3, 1109);
@@ -679,7 +722,24 @@ impl Wc {
         let mut s = self.st.lock().unwrap();
         let t = now();
         s.requests.retain(|p| t - p.received < FIVE_MIN * 3);
-        s.requests.clone()
+        s.requests.iter().filter(|r| !is_auto(r)).cloned().collect()
+    }
+
+    /// Żądania obsługiwane automatycznie (odczyt stanu Cardano) – zdejmowane z kolejki.
+    pub fn take_auto(&self) -> Vec<Request> {
+        let mut s = self.st.lock().unwrap();
+        let (a, rest): (Vec<Request>, Vec<Request>) = s.requests.drain(..).partition(is_auto);
+        s.requests = rest;
+        a
+    }
+
+    /// Odpowiedź na żądanie już zdjęte z kolejki.
+    pub fn reply(&self, r: &Request, result: Result<Value, String>) {
+        let Some(sym) = self.sym_for(&r.topic) else { return };
+        match result {
+            Ok(v) => self.publish(&r.topic, &sym, &json!({"id": r.rpc_id, "jsonrpc": "2.0", "result": v}), FIVE_MIN * 3, 1109),
+            Err(m) => self.respond_error(&r.topic, &sym, r.rpc_id.clone(), 2, &m.chars().take(140).collect::<String>(), 1109),
+        }
     }
 
     pub fn get_request(&self, id: &str) -> Option<Request> {
@@ -832,6 +892,10 @@ impl Wc {
     }
 }
 
+fn is_auto(r: &Request) -> bool {
+    r.chain.starts_with("cip34:") && ADA_AUTO.contains(&r.method.as_str())
+}
+
 fn short_err(s: &str) -> String {
     s.chars().take(140).collect()
 }
@@ -956,16 +1020,23 @@ pub mod tests {
         assert!(p.unsupported.is_none(), "{:?}", p.unsupported);
         let mut names: Vec<&str> = p.namespaces.iter().map(|n| n.ns.as_str()).collect();
         names.sort();
-        assert_eq!(names, vec!["eip155", "hedera", "stellar", "xrpl"]);
+        assert_eq!(names, vec!["cip34", "eip155", "hedera", "stellar", "xrpl"]);
         let accs = vec![
             "stellar:pubnet:GDRXE2BQUC3AZNPVFSCEZ76NJ3WWL25FYFK6RGZGIEKWE4SOOHSUJUJ6".to_string(),
             "xrpl:0:rGm7WCVp9gb4jZHWTEtGUr4dd74z2XuWhE".to_string(),
             "hedera:mainnet:0.0.4242424".to_string(),
             "eip155:50:0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed".to_string(),
+            "cip34:1-764824073:stake1uyqyxekktw8ddqx4pr7sc5v7s798zgf055pqnpzv4xyaydc2h74px-addr1q8z5mpx09p9xjsphdmlu2fyx29g7d6rdqpzpjemjnfu0k8sqgdndvkuw66qd2z8ap3geapu2wysjlfgzpxzye2vf6gmsmu39qn".to_string(),
         ];
         w.approve(&p.id, &accs, &json!({"name":"Bastion","description":"t","url":"https://x","icons":[]})).unwrap();
         let mut seen = vec![];
         for _ in 0..200 {
+            for r in w.take_auto() {
+                println!("auto {} {}", r.chain, r.method);
+                assert_eq!(r.method, "cardano_getBalance");
+                seen.push(r.id.clone());
+                w.reply(&r, Ok(json!("1a00989680")));
+            }
             for r in w.requests() {
                 if seen.contains(&r.id) { continue; }
                 seen.push(r.id.clone());
@@ -974,13 +1045,14 @@ pub mod tests {
                     "stellar_signXDR" => { assert_eq!(r.chain, "stellar:pubnet"); w.answer(&r.id, Ok(json!({"signedXDR": "U0lHTkVE", "signerAddress": accs[0]}))); }
                     "xrpl_signTransaction" => { assert_eq!(r.chain, "xrpl:0"); w.answer(&r.id, Ok(json!({"tx_json": {"hash": "AB"}}))); }
                     "personal_sign" => { assert_eq!(r.chain, "eip155:50"); w.answer(&r.id, Ok(json!("0xabcd"))); }
+                    "cardano_signTx" => { assert_eq!(r.chain, "cip34:1-764824073"); w.answer(&r.id, Ok(json!("a0"))); }
                     m => panic!("nieoczekiwane żądanie {m}"),
                 }
             }
-            if seen.len() >= 3 { break; }
+            if seen.len() >= 5 { break; }
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
-        assert_eq!(seen.len(), 3, "nie dotarły wszystkie żądania");
+        assert_eq!(seen.len(), 5, "nie dotarły wszystkie żądania");
         tokio::time::sleep(Duration::from_secs(4)).await;
         let topic = w.sessions()[0].topic.clone();
         w.disconnect(&topic);

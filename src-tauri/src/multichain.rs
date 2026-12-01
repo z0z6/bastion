@@ -1,7 +1,7 @@
 //! Komendy aplikacji dla sieci Stellar / XRP Ledger / Hedera oraz zaufanych tokenów.
 
 use super::*;
-use chains::{evm, hbar, keys, xlm, xrp, xrp_codec, Chain, Keys, Review, Token};
+use chains::{ada, evm, hbar, iota, keys, xlm, xrp, xrp_codec, Chain, Keys, Review, Token};
 
 pub struct ChainDraft {
     pub account_id: String,
@@ -20,6 +20,8 @@ pub enum DraftKind {
     Xrp { txs: Vec<Value>, signer: Use },
     Hbar { body: Vec<u8>, node: u64, signers: Vec<Use>, payer: hbar::Id, start: (i64, i32) },
     Xdc { tx: evm::Tx },
+    Iota { tx: Vec<u8> },
+    Ada { body: Vec<u8>, signers: Vec<[u8; 28]> },
 }
 
 /// Przygotowane (przejrzane) żądanie dAppa dla sieci innej niż Algorand.
@@ -39,6 +41,42 @@ pub enum WcData {
     HbarMsg { msg: Vec<u8> },
     XdcTx { tx: evm::Tx, send: bool },
     XdcHash { hash: [u8; 32] },
+    AdaTx { hash: [u8; 32], signers: Vec<[u8; 28]>, blockers: Vec<String> },
+    AdaData { addr: Vec<u8>, payload: Vec<u8>, role: u32, idx: u32 },
+}
+
+/// Adresy i skróty kluczy konta Cardano z klucza publicznego konta (bez sejfu).
+fn ada_wallet(v: &AccountView) -> R<ada::Wallet> {
+    ada::Wallet::from_xpub(&ada::XPub::from_hex(v.pub_main.as_deref().ok_or("Brak klucza konta Cardano")?)?)
+}
+
+/// Metadane monety IOTA (pamięć podręczna).
+async fn iota_coin_meta(st: &AppState, ct: &str) -> Option<(String, u32, String)> {
+    let key = format!("iota:{ct}");
+    if let Some(m) = st.htok.lock().unwrap().get(&key).cloned() {
+        return Some(m);
+    }
+    let n = st.net.read().await;
+    let m = iota::coin_meta(&n, ct).await.ok()?;
+    st.htok.lock().unwrap().insert(key, m.clone());
+    Some(m)
+}
+
+/// Metadane tokenu Cardano (pamięć podręczna).
+async fn ada_asset_meta(st: &AppState, key: &str) -> Option<(String, u32, String)> {
+    let k = format!("ada:{key}");
+    if let Some(m) = st.htok.lock().unwrap().get(&k).cloned() {
+        return Some(m);
+    }
+    let (p, nm) = key.split_once('.')?;
+    let n = st.net.read().await;
+    let m = ada::asset_meta(&n, p, nm).await.ok()?;
+    st.htok.lock().unwrap().insert(k, m.clone());
+    Some(m)
+}
+
+fn ada_names(st: &AppState) -> std::collections::BTreeMap<String, (String, u32)> {
+    all_tokens(st, "ada").into_iter().map(|t| (t.key, (t.code, t.decimals))).collect()
 }
 
 fn chain_of(v: &AccountView) -> R<Chain> {
@@ -183,6 +221,21 @@ pub async fn chain_import_preview(st: State<'_, AppState>, chain: String, phrase
             Chain::Xdc => {
                 let a = evm::parse_address(&r.address)?;
                 let used = evm::nonce(&n, &a).await.unwrap_or(0) > 0 || evm::balance(&n, &a).await.unwrap_or(0) > 0;
+                (r.address.clone(), used)
+            }
+            Chain::Iota => {
+                let bal = iota::rpc(&n, "iotax_getBalance", json!([r.address])).await.map(|v| iota::num(&v["totalBalance"])).unwrap_or(0);
+                (r.address.clone(), bal > 0)
+            }
+            Chain::Ada => {
+                let w = ada::Wallet::from_xpub(&ada::XPub::from_hex(r.pub_main.as_deref().unwrap_or(""))?)?;
+                let stake = ada::addr_text(&w.stake_addr());
+                let used = ada::koios(&n, "POST", "/account_info", Some(json!({"_stake_addresses": [stake]})))
+                    .await
+                    .ok()
+                    .and_then(|v| v.get(0).cloned())
+                    .map(|a| ada::num(&a["total_balance"]) > 0 || a["status"] == "registered")
+                    .unwrap_or(false);
                 (r.address.clone(), used)
             }
         };
@@ -415,6 +468,101 @@ pub async fn chain_info(st: State<'_, AppState>, id: String) -> R<Value> {
             out["protection"] = json!({"state": "eoa", "can_rotate": false, "key_exposed": nonce > 0});
             out["path"] = json!(if v.alg.as_deref() == Some("eth") { "m/44'/60'/0'/0/0 (MetaMask)" } else if v.alg.as_deref() == Some("key") { "klucz prywatny" } else { "m/44'/550'/0'/0/0 (XDC)" });
         }
+        Chain::Iota => {
+            let n = st.net.read().await;
+            let all = iota::rpc(&n, "iotax_getAllBalances", json!([v.address])).await?;
+            drop(n);
+            let mut bal = 0u64;
+            let mut held: Vec<(String, u64)> = vec![];
+            for b in all.as_array().into_iter().flatten() {
+                let Ok(norm) = iota::normalize_coin_type(b["coinType"].as_str().unwrap_or("")) else { continue };
+                let amt = iota::num(&b["totalBalance"]);
+                if norm == iota::IOTA_TYPE {
+                    bal = amt;
+                } else {
+                    held.push((norm, amt));
+                }
+            }
+            for t in toks.iter_mut() {
+                let Some((_, amt)) = held.iter().find(|(k, _)| *k == t.key) else { continue };
+                if *amt == 0 {
+                    continue;
+                }
+                if let Some((sym, dec, _)) = iota_coin_meta(&st, &t.key).await {
+                    if t.verified && (!sym.eq_ignore_ascii_case(&t.code) || dec != t.decimals) {
+                        t.warn = Some(format!("Dane w sieci ({sym}, {dec} miejsc) różnią się od listy"));
+                        t.verified = false;
+                    }
+                    t.decimals = dec;
+                }
+                t.balance = Some(chains::fmt_units(*amt as u128, t.decimals));
+                t.held = true;
+            }
+            let other = held.iter().filter(|(k, a)| *a > 0 && !toks.iter().any(|t| t.key == *k)).count();
+            if other > 0 {
+                out["other_tokens"] = json!(other);
+            }
+            out["exists"] = json!(true);
+            out["receive"] = json!(v.address);
+            out["balance"] = json!(chains::fmt_units(bal as u128, iota::DECIMALS));
+            out["spendable"] = json!(chains::fmt_units(bal as u128, iota::DECIMALS));
+            out["protection"] = json!({"state": "eoa", "can_rotate": false, "key_exposed": false});
+            out["path"] = json!("m/44'/4218'/0'/0'/0' (IOTA Wallet, Firefly)");
+        }
+        Chain::Ada => {
+            let w = ada_wallet(&v)?;
+            let stake = ada::addr_text(&w.stake_addr());
+            let n = st.net.read().await;
+            let us = ada::utxos(&n, &stake).await?;
+            let info = ada::koios(&n, "POST", "/account_info", Some(json!({"_stake_addresses": [stake]}))).await.ok().and_then(|x| x.get(0).cloned());
+            drop(n);
+            let mut total = ada::Val::default();
+            let mut foreign = 0u64;
+            for u in &us {
+                if w.owns(&u.addr) {
+                    total.add(&u.val);
+                } else {
+                    foreign += u.val.coin;
+                }
+            }
+            for t in toks.iter_mut() {
+                let Some((p, nm)) = t.key.split_once('.') else { continue };
+                let (Ok(pb), Ok(nb)) = (keys::unhex(p), keys::unhex(nm)) else { continue };
+                let Ok(pa) = <[u8; 28]>::try_from(pb.as_slice()) else { continue };
+                let q = total.qty(&pa, &nb);
+                if q > 0 {
+                    t.balance = Some(chains::fmt_units(q as u128, t.decimals));
+                    t.held = true;
+                }
+            }
+            let other: usize = total.assets.iter().map(|(p, m)| m.keys().filter(|nm| !toks.iter().any(|t| t.key == format!("{}.{}", keys::hex(p), keys::hex(nm)))).count()).sum();
+            if other > 0 {
+                out["other_tokens"] = json!(other);
+            }
+            // ADA zablokowane przy tokenach (minimum UTxO) – szacunek
+            let locked: u64 = if total.assets.is_empty() { 0 } else { 1_500_000 };
+            out["exists"] = json!(true);
+            out["receive"] = json!(v.address);
+            out["balance"] = json!(chains::fmt_units(total.coin as u128, 6));
+            out["spendable"] = json!(chains::fmt_units(total.coin.saturating_sub(locked) as u128, 6));
+            if locked > 0 {
+                out["reserve"] = json!(chains::fmt_units(locked as u128, 6));
+            }
+            if foreign > 0 {
+                out["note"] = json!(format!("{} ADA leży pod adresami spoza pierwszych {} – Bastion ich nie wyda.", chains::fmt_units(foreign as u128, 6), ada::GAP));
+            }
+            if let Some(i) = info {
+                out["staking"] = json!({
+                    "registered": i["status"] == "registered",
+                    "pool": i["delegated_pool"].as_str(),
+                    "drep": i["delegated_drep"].as_str(),
+                    "rewards": chains::fmt_units(ada::num(&i["rewards_available"]) as u128, 6),
+                });
+            }
+            out["stake_address"] = json!(stake);
+            out["protection"] = json!({"state": "eoa", "can_rotate": false, "key_exposed": false});
+            out["path"] = json!("m/1852'/1815'/0' (CIP-1852: Yoroi, Eternl, Lace)");
+        }
         Chain::Hbar => {
             let acc = hbar_account(&st, &v).await?;
             let Some((hid, a)) = acc else {
@@ -615,6 +763,94 @@ pub async fn chain_history(st: State<'_, AppState>, id: String) -> R<Vec<Value>>
             items.sort_by(|a, b| b.time.cmp(&a.time));
             items.truncate(30);
             out = items;
+        }
+        Chain::Iota => {
+            let n = st.net.read().await;
+            let mut raw = vec![];
+            for f in ["FromAddress", "ToAddress"] {
+                let r = iota::rpc(&n, "iotax_queryTransactionBlocks", json!([{"filter": {f: v.address}, "options": {"showBalanceChanges": true, "showEffects": true}}, null, 20, true])).await?;
+                raw.extend(r["data"].as_array().cloned().unwrap_or_default());
+            }
+            drop(n);
+            let mut seen = std::collections::HashSet::new();
+            let mut items = vec![];
+            for t in raw {
+                let d = t["digest"].as_str().unwrap_or("").to_string();
+                if !seen.insert(d.clone()) {
+                    continue;
+                }
+                let ok = t["effects"]["status"]["status"] == "success";
+                let time = t["timestampMs"].as_str().and_then(|x| x.parse::<u64>().ok()).unwrap_or(0) / 1000;
+                let ch: Vec<Value> = t["balanceChanges"].as_array().cloned().unwrap_or_default();
+                let owner = |c: &Value| c["owner"]["AddressOwner"].as_str().unwrap_or("").to_string();
+                let is_iota = |c: &Value| c["coinType"].as_str().and_then(|x| iota::normalize_coin_type(x).ok()).as_deref() == Some(iota::IOTA_TYPE);
+                let mine: Vec<&Value> = ch.iter().filter(|c| owner(c) == v.address).collect();
+                // najpierw tokeny, potem IOTA
+                let Some(c) = mine.iter().find(|c| !is_iota(c)).or(mine.first()).copied() else { continue };
+                let amt: i128 = c["amount"].as_str().and_then(|x| x.parse().ok()).unwrap_or(0);
+                if amt == 0 {
+                    continue;
+                }
+                let ct = iota::normalize_coin_type(c["coinType"].as_str().unwrap_or("")).unwrap_or_default();
+                let (sym, dec) = if ct == iota::IOTA_TYPE {
+                    ("IOTA".to_string(), iota::DECIMALS)
+                } else {
+                    iota_coin_meta(&st, &ct).await.map(|(s, d, _)| (s, d)).unwrap_or((ct.rsplit("::").next().unwrap_or("?").to_string(), 0))
+                };
+                let peer = ch.iter().filter(|x| owner(x) != v.address && x["coinType"] == c["coinType"]).map(owner).next().unwrap_or_default();
+                items.push(HistItem { id: d, dir: if amt < 0 { "out" } else { "in" }, amount: chains::fmt_units(amt.unsigned_abs(), dec), asset: sym, peer, time, ok });
+            }
+            items.sort_by(|a, b| b.time.cmp(&a.time));
+            items.truncate(25);
+            out = items;
+        }
+        Chain::Ada => {
+            let w = ada_wallet(&v)?;
+            let stake = ada::addr_text(&w.stake_addr());
+            let n = st.net.read().await;
+            let r = ada::koios(&n, "GET", &format!("/account_txs?_stake_address={stake}&order=block_height.desc.nullsfirst&limit=15"), None).await?;
+            let hashes: Vec<String> = r.as_array().into_iter().flatten().filter_map(|t| t["tx_hash"].as_str().map(|s| s.to_string())).take(15).collect();
+            if hashes.is_empty() {
+                return Ok(vec![]);
+            }
+            let info = ada::koios(&n, "POST", "/tx_info", Some(json!({"_tx_hashes": hashes, "_inputs": true, "_metadata": false, "_assets": false, "_withdrawals": false, "_certs": false, "_scripts": false, "_bytecode": false}))).await?;
+            drop(n);
+            let names = ada_names(&st);
+            for t in info.as_array().cloned().unwrap_or_default() {
+                let mine = |x: &Value| x["stake_addr"].as_str() == Some(stake.as_str());
+                let mut ada_net: i128 = 0;
+                let mut toks: std::collections::BTreeMap<String, i128> = Default::default();
+                let mut paid = false;
+                for (side, sign) in [("inputs", -1i128), ("outputs", 1i128)] {
+                    for x in t[side].as_array().into_iter().flatten().filter(|x| mine(x)) {
+                        if sign < 0 {
+                            paid = true;
+                        }
+                        ada_net += sign * ada::num(&x["value"]) as i128;
+                        for a in x["asset_list"].as_array().into_iter().flatten() {
+                            *toks.entry(format!("{}.{}", a["policy_id"].as_str().unwrap_or(""), a["asset_name"].as_str().unwrap_or(""))).or_default() += sign * ada::num(&a["quantity"]) as i128;
+                        }
+                    }
+                }
+                let fee = ada::num(&t["fee"]) as i128;
+                let peer = t["outputs"].as_array().into_iter().flatten().find(|x| !mine(x)).or_else(|| t["inputs"].as_array().into_iter().flatten().find(|x| !mine(x))).and_then(|x| x["payment_addr"]["bech32"].as_str()).unwrap_or("").to_string();
+                let time = ada::num(&t["tx_timestamp"]);
+                let id = t["tx_hash"].as_str().unwrap_or("").to_string();
+                if let Some((k, q)) = toks.iter().find(|(_, q)| **q != 0) {
+                    let (sym, dec) = names.get(k).cloned().unwrap_or_else(|| {
+                        let (p, nm) = k.split_once('.').unwrap_or(("", ""));
+                        let pb: [u8; 28] = keys::unhex(p).ok().and_then(|b| b.try_into().ok()).unwrap_or([0; 28]);
+                        ada::asset_label(&pb, &keys::unhex(nm).unwrap_or_default(), &Default::default())
+                    });
+                    out.push(HistItem { id, dir: if *q < 0 { "out" } else { "in" }, amount: chains::fmt_units(q.unsigned_abs(), dec), asset: sym, peer, time, ok: true });
+                    continue;
+                }
+                let shown = if ada_net < 0 && paid { ada_net + fee } else { ada_net };
+                if shown == 0 {
+                    continue;
+                }
+                out.push(HistItem { id, dir: if shown < 0 { "out" } else { "in" }, amount: chains::fmt_units(shown.unsigned_abs(), 6), asset: "ADA".into(), peer, time, ok: true });
+            }
         }
         Chain::Hbar => {
             let Some((hid, _)) = hbar_account(&st, &v).await? else { return Ok(vec![]) };
@@ -947,6 +1183,166 @@ pub async fn chain_prepare_send(st: State<'_, AppState>, id: String, to: String,
             dv["draft_id"] = json!(store_cdraft(&st, ChainDraft { account_id: id, created: Instant::now(), kind: DraftKind::Xdc { tx } }));
             Ok(dv)
         }
+        Chain::Iota => {
+            let me = iota::parse_address(&v.address)?;
+            let dest = iota::parse_address(&to)?;
+            if dest == me {
+                return Err("Nie można wysłać do samego siebie".into());
+            }
+            if memo.is_some() {
+                warnings.push("Sieć IOTA nie ma pola memo – pominięto".into());
+            }
+            let n = st.net.read().await;
+            let mut gas_coins = iota::coins(&n, &me, iota::IOTA_TYPE).await?;
+            let price = iota::gas_price(&n).await?;
+            drop(n);
+            if gas_coins.is_empty() {
+                return Err("Brak IOTA na koncie (potrzebne także na opłatę)".into());
+            }
+            gas_coins.sort_by_key(|c| std::cmp::Reverse(c.1));
+            gas_coins.truncate(50);
+            let total: u64 = gas_coins.iter().map(|c| c.1).sum();
+            let payment: Vec<iota::ObjRef> = gas_coins.iter().map(|c| c.0.clone()).collect();
+            let (spec, code, dec) = match &token {
+                None => {
+                    let units = u64::try_from(chains::parse_units(&amount, iota::DECIMALS)?).map_err(|_| "Kwota za duża")?;
+                    if units == 0 {
+                        return Err("Niepoprawna kwota".into());
+                    }
+                    if units > total {
+                        return Err(format!("Za mało IOTA (dostępne {})", chains::fmt_units(total as u128, iota::DECIMALS)));
+                    }
+                    (iota::Transfer::Iota { amount: units, all: units == total }, "IOTA".to_string(), iota::DECIMALS)
+                }
+                Some(k) => {
+                    let t = token_of(&st, "iota", k)?;
+                    let (sym, dec, _) = iota_coin_meta(&st, &t.key).await.ok_or("Nie udało się pobrać danych tokenu")?;
+                    if t.verified && (!sym.eq_ignore_ascii_case(&t.code) || dec != t.decimals) {
+                        return Err(format!("Dane tokenu w sieci ({sym}, {dec}) nie zgadzają się z listą – przerwano"));
+                    }
+                    let units = u64::try_from(chains::parse_units(&amount, dec)?).map_err(|_| "Kwota za duża")?;
+                    if units == 0 {
+                        return Err("Niepoprawna kwota".into());
+                    }
+                    let n = st.net.read().await;
+                    let mut cs = iota::coins(&n, &me, &t.key).await?;
+                    drop(n);
+                    cs.sort_by_key(|c| std::cmp::Reverse(c.1));
+                    let mut sel = vec![];
+                    let mut have = 0u64;
+                    for c in cs.into_iter().take(50) {
+                        if have >= units {
+                            break;
+                        }
+                        have += c.1;
+                        sel.push(c.0);
+                    }
+                    if have < units {
+                        return Err(format!("Za mało {} (dostępne {})", t.code, chains::fmt_units(have as u128, dec)));
+                    }
+                    (iota::Transfer::Coin { coins: sel, amount: units }, t.code, dec)
+                }
+            };
+            let reserve_for = |t: &iota::Transfer| match t {
+                iota::Transfer::Iota { amount, all: false } => total - amount,
+                _ => total,
+            };
+            let budget0 = reserve_for(&spec).min(50_000_000);
+            if budget0 < price * 1000 {
+                return Err("Za mało IOTA na opłatę".into());
+            }
+            let n = st.net.read().await;
+            let probe = iota::build_transfer(&me, &dest, &spec, &iota::Gas { payment: payment.clone(), price, budget: budget0 });
+            let (cost, budget) = iota::dry_run(&n, &probe).await?;
+            drop(n);
+            let budget = budget.max(price * 1000);
+            if budget > reserve_for(&spec) {
+                return Err(format!("Za mało IOTA na kwotę i opłatę (opłata maks. {} IOTA)", chains::fmt_units(budget as u128, iota::DECIMALS)));
+            }
+            let tx = iota::build_transfer(&me, &dest, &spec, &iota::Gas { payment, price, budget });
+            let amount_text = match &spec {
+                iota::Transfer::Iota { amount, all: false } => chains::fmt_units(*amount as u128, dec),
+                iota::Transfer::Iota { all: true, .. } => {
+                    warnings.push("Wysyłasz całe saldo – opłata zostanie potrącona z kwoty".into());
+                    format!("≈ {}", chains::fmt_units(total.saturating_sub(cost.max(0) as u64) as u128, dec))
+                }
+                iota::Transfer::Coin { amount, .. } => chains::fmt_units(*amount as u128, dec),
+            };
+            let fee_txt = format!("≈ {} IOTA (maks. {})", chains::fmt_units(cost.max(0) as u128, iota::DECIMALS), chains::fmt_units(budget as u128, iota::DECIMALS));
+            let mut dv = draft_view(&format!("Wyślij {code}"), &v.address, &iota::to_str(&dest), &amount_text, &code, fee_txt, &sig_label(ch, Use::Main, v.alg.as_deref()), warnings, 1);
+            dv["draft_id"] = json!(store_cdraft(&st, ChainDraft { account_id: id, created: Instant::now(), kind: DraftKind::Iota { tx } }));
+            Ok(dv)
+        }
+        Chain::Ada => {
+            let w = ada_wallet(&v)?;
+            let dest = ada::parse_address(&to)?;
+            if w.owns(&dest) {
+                return Err("To adres tego samego konta".into());
+            }
+            if memo.is_some() {
+                warnings.push("Notatka nie jest dołączana do transakcji Cardano – pominięto".into());
+            }
+            let stake = ada::addr_text(&w.stake_addr());
+            let n = st.net.read().await;
+            let us: Vec<ada::Utxo> = ada::utxos(&n, &stake).await?.into_iter().filter(|u| w.owns(&u.addr)).collect();
+            let p = ada::params(&n).await?;
+            let slot = ada::tip_slot(&n).await?;
+            drop(n);
+            let mut total = ada::Val::default();
+            for u in &us {
+                total.add(&u.val);
+            }
+            let (send, all, code, dec) = match &token {
+                None => {
+                    let units = u64::try_from(chains::parse_units(&amount, 6)?).map_err(|_| "Kwota za duża")?;
+                    if units == 0 {
+                        return Err("Niepoprawna kwota".into());
+                    }
+                    if units > total.coin {
+                        return Err(format!("Za mało ADA (dostępne {})", chains::fmt_units(total.coin as u128, 6)));
+                    }
+                    (ada::Val::ada(units), units == total.coin, "ADA".to_string(), 6)
+                }
+                Some(k) => {
+                    let t = token_of(&st, "ada", k)?;
+                    let (pp, nn) = t.key.split_once('.').ok_or("Zły token")?;
+                    let pol: [u8; 28] = keys::unhex(pp)?.try_into().map_err(|_| "Zła polityka")?;
+                    let name = keys::unhex(nn)?;
+                    let q = u64::try_from(chains::parse_units(&amount, t.decimals)?).map_err(|_| "Kwota za duża")?;
+                    if q == 0 {
+                        return Err("Niepoprawna kwota".into());
+                    }
+                    if total.qty(&pol, &name) < q {
+                        return Err(format!("Za mało {} (dostępne {})", t.code, chains::fmt_units(total.qty(&pol, &name) as u128, t.decimals)));
+                    }
+                    let mut v = ada::Val::ada(0);
+                    v.assets.entry(pol).or_default().insert(name, q);
+                    (v, false, t.code, t.decimals)
+                }
+            };
+            let pl = ada::plan_send(&us, &dest, &send, all, &w.base0, &p, slot + 7200)?;
+            if pl.ada_with_token > 0 {
+                warnings.push(format!("Do tokenu dołączono {} ADA – minimum wymagane przez sieć", chains::fmt_units(pl.sent.coin as u128, 6)));
+            }
+            if pl.dust > 0 {
+                warnings.push(format!("Drobna reszta {} ADA trafi do opłaty (poniżej minimum wyjścia)", chains::fmt_units(pl.dust as u128, 6)));
+            }
+            if all {
+                warnings.push("Wysyłasz całe saldo ADA – opłata zostanie potrącona z kwoty".into());
+            }
+            let amount_text = if token.is_some() {
+                let (pol, m) = pl.sent.assets.iter().next().unwrap();
+                let (_, q) = m.iter().next().unwrap();
+                let _ = pol;
+                chains::fmt_units(*q as u128, dec)
+            } else {
+                chains::fmt_units(pl.sent.coin as u128, 6)
+            };
+            let fee_txt = format!("{} ADA", chains::fmt_units(pl.fee as u128, 6));
+            let mut dv = draft_view(&format!("Wyślij {code}"), &v.address, &ada::addr_text(&dest), &amount_text, &code, fee_txt, &sig_label(ch, Use::Main, v.alg.as_deref()), warnings, 1);
+            dv["draft_id"] = json!(store_cdraft(&st, ChainDraft { account_id: id, created: Instant::now(), kind: DraftKind::Ada { body: pl.body(), signers: pl.signers } }));
+            Ok(dv)
+        }
         Chain::Hbar => {
             let dest = hbar::Dest::parse(&to)?;
             if let Some(m) = &memo {
@@ -1099,6 +1495,7 @@ pub async fn chain_prepare_trust(st: State<'_, AppState>, id: String, token: Str
             Ok(dv)
         }
         Chain::Xdc => Err("W sieci XDC tokenu nie trzeba włączać – wystarczy, że jest na liście zaufanych".into()),
+        Chain::Iota | Chain::Ada => Err(format!("W sieci {} tokenu nie trzeba włączać – wystarczy, że jest na liście zaufanych", ch.name())),
         Chain::Hbar => {
             let (hid, a) = hbar_account(&st, &v).await?.ok_or("Konto Hedera jeszcze nie istnieje")?;
             let signer = hbar_signer(&v, &a)?;
@@ -1134,6 +1531,9 @@ pub async fn chain_prepare_rotate(st: State<'_, AppState>, id: String) -> R<Valu
     let ch = chain_of(&v)?;
     if ch == Chain::Xdc {
         return Err("Konto XDC (EVM) to klucz = adres: sieć nie pozwala wymienić klucza bez zmiany adresu. Gdy pojawią się podpisy postkwantowe, środki przeniesiesz na nowy adres.".into());
+    }
+    if ch == Chain::Iota || ch == Chain::Ada {
+        return Err(format!("W sieci {} adres jest skrótem klucza: wymiana klucza oznacza nowy adres. Gdy pojawią się podpisy postkwantowe, środki przeniesiesz na nowe konto.", ch.name()));
     }
     let rot_hex = v.pub_rot.clone().ok_or("Brak klucza rotacji")?;
     let rot_b = keys::unhex(&rot_hex)?;
@@ -1182,7 +1582,7 @@ pub async fn chain_prepare_rotate(st: State<'_, AppState>, id: String) -> R<Valu
             dv["draft_id"] = json!(store_cdraft(&st, ChainDraft { account_id: id, created: Instant::now(), kind: DraftKind::Xrp { txs, signer: Use::Main } }));
             Ok(dv)
         }
-        Chain::Xdc => unreachable!(),
+        Chain::Xdc | Chain::Iota | Chain::Ada => unreachable!(),
         Chain::Hbar => {
             let (hid, a) = hbar_account(&st, &v).await?.ok_or("Konto Hedera jeszcze nie istnieje")?;
             if hbar_signer(&v, &a)? == Use::Rot {
@@ -1234,6 +1634,27 @@ fn hbar_key(k: &Keys, u: Use) -> R<&hbar::HKey> {
     }
 }
 
+fn iota_key(k: &Keys) -> R<&iota::IKey> {
+    match k {
+        Keys::Iota { main } => Ok(main),
+        _ => Err("Zły typ klucza".into()),
+    }
+}
+
+fn ada_acct(k: &Keys) -> R<&ada::Acct> {
+    match k {
+        Keys::Ada { acct } => Ok(acct),
+        _ => Err("Zły typ klucza".into()),
+    }
+}
+
+fn ada_witnesses(acct: &ada::Acct, hash: &[u8; 32], signers: &[[u8; 28]]) -> R<Vec<([u8; 32], [u8; 64])>> {
+    signers
+        .iter()
+        .map(|kh| acct.find(kh).map(|k| (k.public(), k.sign(hash))).ok_or_else(|| "Brak klucza dla jednego z wejść (adres spoza pierwszych 20)".to_string()))
+        .collect()
+}
+
 fn xdc_key(k: &Keys) -> R<&evm::EKey> {
     match k {
         Keys::Xdc { main } => Ok(main),
@@ -1243,6 +1664,8 @@ fn xdc_key(k: &Keys) -> R<&evm::EKey> {
 
 enum Signed {
     Xdc(Vec<u8>),
+    Iota { tx: Vec<u8>, sig: String },
+    Ada(Vec<u8>),
     Xlm(Vec<u8>),
     Xrp(Vec<xrp::Signed>),
     Hbar { tx: Vec<u8>, node: u64, method: &'static str, mirror_id: String },
@@ -1267,6 +1690,14 @@ pub async fn chain_confirm(app: tauri::AppHandle, st: State<'_, AppState>, draft
         let r = match d.kind {
             DraftKind::Xlm { tx, signer } => Signed::Xlm(xlm::envelope(&tx, &[], xlm_seed(&k, signer)?.as_slice())),
             DraftKind::Xdc { tx } => Signed::Xdc(tx.sign(xdc_key(&k)?)?.0),
+            DraftKind::Iota { tx } => {
+                let sig = iota_key(&k)?.sign_tx(&tx);
+                Signed::Iota { tx, sig }
+            }
+            DraftKind::Ada { body, signers } => {
+                let wits = ada_witnesses(ada_acct(&k)?, &ada::tx_id(&body), &signers)?;
+                Signed::Ada(ada::tx_bytes(&body, &wits))
+            }
             DraftKind::Xrp { txs, signer } => Signed::Xrp(txs.into_iter().map(|t| xrp::sign_tx(t, xrp_key(&k, signer)?)).collect::<R<Vec<_>>>()?),
             DraftKind::Hbar { body, node, signers, payer, start } => {
                 let pairs = signers.iter().map(|u| hbar_key(&k, *u)?.sig_pair(&body)).collect::<R<Vec<_>>>()?;
@@ -1284,6 +1715,15 @@ pub async fn chain_confirm(app: tauri::AppHandle, st: State<'_, AppState>, draft
         Signed::Xdc(raw) => {
             let h = evm::send_raw(&n, &raw).await?;
             let r = evm::wait(&n, &h).await?;
+            Ok(json!({"txid": h, "status": r}))
+        }
+        Signed::Iota { tx, sig } => {
+            let (d, status) = iota::execute(&n, &tx, &sig).await?;
+            Ok(json!({"txid": d, "status": status}))
+        }
+        Signed::Ada(tx) => {
+            let h = ada::submit(&n, &tx).await?;
+            let r = ada::wait(&n, &h).await?;
             Ok(json!({"txid": h, "status": r}))
         }
         Signed::Xlm(env) => {
@@ -1376,6 +1816,16 @@ pub async fn token_lookup(st: State<'_, AppState>, chain: String, key: String) -
             let (sym, dec) = xdc_token_meta(&st, &a).await.ok_or("Pod tym adresem nie ma tokenu XRC-20")?;
             Token { chain, key: k, code: sym, name: "token XRC-20".into(), decimals: dec, verified: false }
         }
+        "iota" => {
+            drop(n);
+            let (sym, dec, name) = iota_coin_meta(&st, &k).await.ok_or("Nie ma takiej monety w sieci IOTA")?;
+            Token { chain, key: k, code: sym, name: if name.is_empty() { "moneta IOTA (Move)".into() } else { name }, decimals: dec, verified: false }
+        }
+        "ada" => {
+            drop(n);
+            let (sym, dec, name) = ada_asset_meta(&st, &k).await.ok_or("Token nie istnieje w sieci Cardano")?;
+            Token { chain, key: k, code: sym, name: if name.is_empty() { "token natywny Cardano".into() } else { name }, decimals: dec, verified: false }
+        }
         "hbar" => {
             drop(n);
             let (sym, dec, kind) = hbar_token_meta(&st, &k).await.ok_or("Token nie istnieje w sieci Hedera")?;
@@ -1438,6 +1888,8 @@ pub fn chain_validate(chain: String, addr: String) -> R<String> {
         Chain::Xrp => xrp_codec::decode_account(&addr).map(|_| addr.trim().to_string()),
         Chain::Hbar => hbar::Dest::parse(&addr).map(|d| d.text()),
         Chain::Xdc => evm::parse_address(&addr).map(|a| evm::to_xdc(&a)),
+        Chain::Iota => iota::parse_address(&addr).map(|a| iota::to_str(&a)),
+        Chain::Ada => ada::parse_address(&addr).map(|a| ada::addr_text(&a)),
     }
 }
 
@@ -1452,6 +1904,11 @@ pub async fn caip10(st: &AppState, v: &AccountView) -> R<String> {
         "xlm" => Ok(format!("{}:{}", xlm::CAIP2, v.address)),
         "xrp" => Ok(format!("{}:{}", xrp::CAIP2, v.address)),
         "xdc" => Ok(format!("{}:{}", evm::CAIP2, evm::to_0x(&evm::parse_address(&v.address)?))),
+        // CIP-34 (Minswap wc-dapp): cip34:1-764824073:<adres stake>-<adres bazowy>
+        "ada" => {
+            let w = ada_wallet(v)?;
+            Ok(format!("{}:{}-{}", ada::CAIP2, ada::addr_text(&w.stake_addr()), ada::addr_text(&w.base0)))
+        }
         "hbar" => {
             let (id, _) = hbar_account(st, v).await?.ok_or("Konto Hedera jeszcze nie istnieje – zasil je przed połączeniem z dAppem")?;
             Ok(format!("{}:{id}", hbar::CAIP2))
@@ -1475,6 +1932,14 @@ async fn find_session_account(st: &AppState, topic: &str, caip: &str) -> R<Accou
                 if hid == id {
                     return Ok(v);
                 }
+            }
+        }
+        return Err("Konto nie należy do portfela".into());
+    }
+    if ch == Chain::Ada {
+        for v in views.into_iter().filter(|v| v.chain == "ada") {
+            if caip10(st, &v).await.ok().as_deref() == Some(caip) {
+                return Ok(v);
             }
         }
         return Err("Konto nie należy do portfela".into());
@@ -1511,6 +1976,56 @@ async fn xdc_session_account(st: &AppState, topic: &str, addr: Option<&str>) -> 
         None => st.wc.session_caip10(topic).into_iter().find(|c| c.starts_with("eip155:50:")).ok_or("Brak konta XDC w sesji")?,
     };
     find_session_account(st, topic, &caip).await
+}
+
+async fn ada_session_account(st: &AppState, topic: &str) -> R<AccountView> {
+    let caip = st.wc.session_caip10(topic).into_iter().find(|c| c.starts_with(&format!("{}:", ada::CAIP2))).ok_or("Brak konta Cardano w sesji")?;
+    find_session_account(st, topic, &caip).await
+}
+
+/// Odpowiedzi CIP-30 bez udziału użytkownika (odczyt stanu, wysłanie już podpisanej transakcji).
+pub async fn ada_wc_auto(st: &AppState, req: &wc::Request) -> R<Value> {
+    let v = ada_session_account(st, &req.topic).await?;
+    let w = ada_wallet(&v)?;
+    let n = st.net.read().await;
+    match req.method.as_str() {
+        "cardano_submitTx" => {
+            let hex = req.params.get(0).and_then(|x| x.as_str()).or(req.params["tx"].as_str()).ok_or("Brak transakcji")?;
+            let tx = keys::unhex(hex)?;
+            ada::parse_tx(&tx)?;
+            Ok(json!(ada::submit(&n, &tx).await?))
+        }
+        m => {
+            let us: Vec<ada::Utxo> = ada::utxos(&n, &ada::addr_text(&w.stake_addr())).await?.into_iter().filter(|u| w.owns(&u.addr)).collect();
+            let enc = |u: &ada::Utxo| {
+                let mut c = ada::Cbor::default();
+                c.arr(2);
+                c.arr(2);
+                c.bytes(&u.tx);
+                c.uint(u.ix as u64);
+                c.raw(&ada::output_bytes(&u.addr, &u.val));
+                keys::hex(&c.0)
+            };
+            match m {
+                "cardano_getBalance" => {
+                    let mut t = ada::Val::default();
+                    for u in &us {
+                        t.add(&u.val);
+                    }
+                    let mut c = ada::Cbor::default();
+                    t.write(&mut c);
+                    Ok(json!(keys::hex(&c.0)))
+                }
+                "cardano_getUtxos" => Ok(json!(us.iter().take(200).map(enc).collect::<Vec<_>>())),
+                "cardano_getCollateral" => {
+                    let mut c: Vec<&ada::Utxo> = us.iter().filter(|u| u.val.assets.is_empty() && u.val.coin >= 5_000_000).collect();
+                    c.sort_by_key(|u| u.val.coin);
+                    Ok(json!(c.into_iter().take(1).map(enc).collect::<Vec<_>>()))
+                }
+                _ => Err("Nieobsługiwana metoda".into()),
+            }
+        }
+    }
 }
 
 fn review_out(id: &str, req: &wc::Request, rv: &Review, extra: Value) -> Value {
@@ -1724,6 +2239,59 @@ pub async fn wc_review_chain(st: &AppState, id: &str, req: &wc::Request) -> R<Va
             let rv = evm::review_typed(&td);
             (v, rv, Use::Main, WcData::XdcHash { hash: td.hash }, json!({"message": true}))
         }
+        "cardano_signTx" => {
+            let v = ada_session_account(st, &req.topic).await?;
+            let w = ada_wallet(&v)?;
+            let hex = p.get(0).and_then(|x| x.as_str()).or(p["tx"].as_str()).ok_or("Brak transakcji")?;
+            let tx = keys::unhex(hex.trim())?;
+            let d = ada::parse_tx(&tx)?;
+            let mut refs = d.inputs.clone();
+            refs.extend(d.collateral.iter().cloned());
+            let n = n_lock().await;
+            let owned = ada::utxo_info(&n, &refs).await?;
+            drop(n);
+            let (mut rv, signers) = ada::review(&d, &w, &owned, &ada_names(st));
+            if owned.len() < refs.len() {
+                rv.warnings.push(format!("Nie udało się odczytać {} z {} wejść – mogą być jeszcze niepotwierdzone", refs.len() - owned.len(), refs.len()));
+            }
+            if signers.is_empty() {
+                rv.blockers.push("Ta transakcja nie wymaga podpisu żadnego klucza tego konta".into());
+            }
+            if let Some(ttl) = d.ttl {
+                let n = n_lock().await;
+                if let Ok(slot) = ada::tip_slot(&n).await {
+                    if ttl <= slot {
+                        rv.blockers.push("Transakcja już wygasła".into());
+                    }
+                }
+            }
+            let extra = json!({"sign_count": signers.len()});
+            (v, rv.clone(), Use::Main, WcData::AdaTx { hash: d.body_hash, signers, blockers: rv.blockers.clone() }, extra)
+        }
+        "cardano_signData" => {
+            let v = ada_session_account(st, &req.topic).await?;
+            let w = ada_wallet(&v)?;
+            let a = p.get(0).and_then(|x| x.as_str()).or(p["address"].as_str()).ok_or("Brak adresu")?;
+            let addr = if a.starts_with("addr") || a.starts_with("stake") { ada::bech32_decode(a)?.1 } else { keys::unhex(a)? };
+            let payload = keys::unhex(p.get(1).and_then(|x| x.as_str()).or(p["payload"].as_str()).ok_or("Brak danych")?)?;
+            let (role, idx) = if addr == w.stake_addr() {
+                (2, 0)
+            } else {
+                *ada::payment_key_hash(&addr).and_then(|k| w.pay.get(&k)).ok_or("Adres nie należy do tego konta")?
+            };
+            let mut rv = Review::default();
+            rv.lines.push(chains::Line::op(1, "Podpis wiadomości (CIP-8) – bez transakcji, bez opłat"));
+            rv.lines.push(chains::Line::kv("Adres", &ada::addr_text(&addr)));
+            let text = String::from_utf8(payload.clone()).unwrap_or_else(|_| keys::hex(&payload));
+            rv.lines.push(chains::Line::kv("Treść", &text.chars().take(400).collect::<String>()));
+            if ada::parse_tx(&payload).is_ok() {
+                rv.blockers.push("Treść to transakcja Cardano – podpis jako „wiadomość” odrzucony".into());
+            } else if payload.len() == 32 && String::from_utf8(payload.clone()).is_err() {
+                rv.warnings.push("Wiadomość to 32-bajtowy skrót – nie wiesz, co podpisujesz".into());
+            }
+            rv.fees = "0 ADA".into();
+            (v, rv, Use::Main, WcData::AdaData { addr, payload, role, idx }, json!({"message": true}))
+        }
         m => return Err(format!("Nieobsługiwana metoda {m}")),
     };
     let _ = ch;
@@ -1803,6 +2371,7 @@ pub async fn wc_sign_chain(app: &tauri::AppHandle, st: &AppState, id: &str, _req
             let (hid, _) = hbar_account(st, &find_view(st, &pend.account_id)?).await?.ok_or("Konto Hedera nie istnieje")?;
             hbar::review_body(&items[0].body, &hid, &|_| None).blockers
         }
+        WcData::AdaTx { blockers, .. } => blockers.clone(),
         WcData::XdcTx { tx, .. } => {
             let v = find_view(st, &pend.account_id)?;
             let me = evm::parse_address(&v.address)?;
@@ -1862,6 +2431,15 @@ pub async fn wc_sign_chain(app: &tauri::AppHandle, st: &AppState, id: &str, _req
                     let _ = h;
                     Ok(json!(format!("0x{}", keys::hex(&raw))))
                 }
+            }
+            WcData::AdaTx { hash, signers, .. } => {
+                let wits = ada_witnesses(ada_acct(k.as_ref().unwrap())?, &hash, &signers)?;
+                Ok(json!(keys::hex(&ada::witness_set(&wits))))
+            }
+            WcData::AdaData { addr, payload, role, idx } => {
+                let key = ada_acct(k.as_ref().unwrap())?.key(role, idx);
+                let (signature, ck) = ada::sign_data(&key, &addr, &payload);
+                Ok(json!({"signature": signature, "key": ck}))
             }
             WcData::XdcHash { hash } => {
                 let sig = xdc_key(k.as_ref().unwrap())?.sig65(&hash)?;
