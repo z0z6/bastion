@@ -37,7 +37,7 @@ jobs:
           npm i algosdk@3.9.0 @walletconnect/utils @walletconnect/relay-auth @walletconnect/sign-client ws@8 \
                 @stellar/stellar-sdk@17 stellar-hd-wallet xrpl@5 ripple-binary-codec ripple-keypairs @xrplf/secret-numbers \
                 @hiero-ledger/sdk @hiero-ledger/proto ethers@6 \
-                @iota/iota-sdk @scure/bip39 @emurgo/cardano-serialization-lib-nodejs @emurgo/cardano-message-signing-nodejs
+                @iota/iota-sdk @emurgo/cardano-serialization-lib-nodejs @emurgo/cardano-message-signing-nodejs
           cp "$GITHUB_WORKSPACE"/src-tauri/tests/xcheck_js/*.mjs .
           node pq.mjs /tmp/bastion_pq_vectors.json
           node wc.mjs /tmp/bastion_wc_vectors.json
