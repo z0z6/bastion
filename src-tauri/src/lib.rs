@@ -6,6 +6,8 @@
 //! i natychmiast zerowane.
 
 mod algo;
+#[cfg(test)]
+mod audit_tests;
 mod chains;
 mod falcon;
 mod extgroup;
@@ -33,6 +35,15 @@ use tauri_plugin_bastion::BastionExt;
 use wallet::{AccountRec, AccountView, Payload, SignerKind};
 
 const AUTO_LOCK: Duration = Duration::from_secs(5 * 60);
+
+/// Operacje „odczytaj sejf → zmień → zapisz” są szeregowane. Bez tego dwa
+/// równoległe `add_account` (albo `create_vault`) gubiły jedno z kont – razem
+/// z kluczem, którego frazę użytkownik właśnie zobaczył.
+pub(crate) static VAULT_RMW: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// Jedno wyprowadzenie Argon2id naraz: równoległe próby haseł omijały licznik
+/// blokady (każda sprawdzała go przed zapisaniem błędu) i mogły wyczerpać pamięć
+/// (256 MiB na próbę).
+static KDF_GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 const DRAFT_TTL: Duration = Duration::from_secs(3 * 60);
 
 struct Draft {
@@ -85,6 +96,8 @@ struct SwapDraft {
     txns: Vec<algo::msgpack::D>,
     router: Vec<swap::Signer>,
     created: Instant,
+    /// blokady polityki/symulacji – egzekwowane także w rdzeniu, nie tylko w UI
+    blocked: bool,
 }
 
 type R<T> = Result<T, String>;
@@ -123,18 +136,43 @@ fn with_device<T>(app: &tauri::AppHandle, f: impl FnOnce(Option<&dyn vault::Devi
 
 // ---------------- pomocnicze ----------------
 
+/// Działanie użytkownika: sprawdza blokadę i odświeża licznik bezczynności.
 fn touch(st: &AppState) -> R<()> {
-    let mut i = st.inner.lock().unwrap();
-    if i.accounts.is_some() && i.last_activity.elapsed() > AUTO_LOCK {
-        i.accounts = None;
-        i.drafts.clear();
+    check_lock(st, true)
+}
+
+/// Zapytania wykonywane automatycznie (odpytywanie WalletConnect co 2 s, status):
+/// sprawdzają blokadę, ale NIE przedłużają sesji. Wcześniej `wc_poll` wołał `touch`,
+/// więc 5-minutowa auto-blokada rdzenia nigdy nie zadziałała przy otwartym oknie.
+fn check_lock(st: &AppState, refresh: bool) -> R<()> {
+    let expired = {
+        let mut i = st.inner.lock().unwrap();
+        if i.accounts.is_some() && i.last_activity.elapsed() > AUTO_LOCK {
+            i.accounts = None;
+            i.drafts.clear();
+            true
+        } else if i.accounts.is_none() {
+            return Err("LOCKED".into());
+        } else {
+            if refresh {
+                i.last_activity = Instant::now();
+            }
+            false
+        }
+    };
+    if expired {
+        clear_drafts(st);
         return Err("LOCKED".into());
     }
-    if i.accounts.is_none() {
-        return Err("LOCKED".into());
-    }
-    i.last_activity = Instant::now();
     Ok(())
+}
+
+/// Szkice i przejrzane żądania trzymane poza `Inner` (czyszczone przy blokadzie).
+fn clear_drafts(st: &AppState) {
+    st.cdrafts.lock().unwrap().clear();
+    st.wcx.lock().unwrap().clear();
+    st.quotes.lock().unwrap().clear();
+    st.swaps.lock().unwrap().clear();
 }
 
 fn check_backoff(st: &AppState) -> R<()> {
@@ -158,6 +196,7 @@ fn register_failure(st: &AppState) {
 
 /// Odszyfrowanie sejfu na czas operacji. Argon2 działa w wątku blokującym.
 async fn open_vault(app: &tauri::AppHandle, st: &AppState, password: String) -> R<(vault::VaultFile, Payload)> {
+    let _kdf = KDF_GATE.lock().await;
     check_backoff(st)?;
     let dir = st.dir.clone();
     let app2 = app.clone();
@@ -187,6 +226,7 @@ async fn save_vault(app: &tauri::AppHandle, st: &AppState, password: String, old
     let views: Vec<AccountView> = p.accounts.iter().map(|a| a.view()).collect();
     let qk = p.quick_key.as_ref().map(|k| SecretBuf::from_slice(k.0.as_slice()));
     let views_q = views.clone();
+    let _kdf = KDF_GATE.lock().await;
     tauri::async_runtime::spawn_blocking(move || -> R<()> {
         if let Some(k) = &qk {
             let _ = quick::write_profile(&dir, k.as_slice(), &views_q);
@@ -245,7 +285,7 @@ struct Status {
 #[tauri::command]
 fn status(app: tauri::AppHandle, st: State<AppState>) -> Status {
     let has_vault = vault::vault_path(&st.dir).exists();
-    let _ = touch(&st);
+    let _ = check_lock(&st, false);
     let unlocked = st.inner.lock().unwrap().accounts.is_some();
     Status {
         has_vault,
@@ -263,6 +303,7 @@ struct Created {
 
 #[tauri::command]
 async fn create_vault(app: tauri::AppHandle, st: State<'_, AppState>, password: String) -> R<Created> {
+    let _rmw = VAULT_RMW.lock().await;
     if vault::vault_path(&st.dir).exists() {
         return Err("Sejf już istnieje".into());
     }
@@ -277,6 +318,7 @@ async fn create_vault(app: tauri::AppHandle, st: State<'_, AppState>, password: 
 
 #[tauri::command]
 async fn restore_vault(app: tauri::AppHandle, st: State<'_, AppState>, password: String, phrase: String, passphrase: Option<String>, variant: Option<String>) -> R<Vec<AccountView>> {
+    let _rmw = VAULT_RMW.lock().await;
     if vault::vault_path(&st.dir).exists() {
         return Err("Sejf już istnieje".into());
     }
@@ -387,10 +429,7 @@ fn lock(st: State<AppState>) {
         i.accounts = None;
         i.drafts.clear();
     }
-    st.cdrafts.lock().unwrap().clear();
-    st.wcx.lock().unwrap().clear();
-    st.quotes.lock().unwrap().clear();
-    st.swaps.lock().unwrap().clear();
+    clear_drafts(&st);
 }
 
 #[tauri::command]
@@ -401,6 +440,7 @@ fn accounts(st: State<AppState>) -> R<Vec<AccountView>> {
 
 #[tauri::command]
 async fn add_account(app: tauri::AppHandle, st: State<'_, AppState>, password: String, label: String, phrase: Option<String>, passphrase: Option<String>, variant: Option<String>) -> R<Created> {
+    let _rmw = VAULT_RMW.lock().await;
     touch(&st)?;
     let (f, mut p) = open_vault(&app, &st, password.clone()).await?;
     if p.accounts.len() >= 50 {
@@ -427,6 +467,7 @@ async fn add_account(app: tauri::AppHandle, st: State<'_, AppState>, password: S
 
 #[tauri::command]
 async fn remove_account(app: tauri::AppHandle, st: State<'_, AppState>, password: String, id: String) -> R<Vec<AccountView>> {
+    let _rmw = VAULT_RMW.lock().await;
     touch(&st)?;
     let (f, mut p) = open_vault(&app, &st, password.clone()).await?;
     if p.accounts.len() <= 1 {
@@ -477,6 +518,7 @@ async fn reveal_phrase(app: tauri::AppHandle, st: State<'_, AppState>, password:
 
 #[tauri::command]
 async fn change_password(app: tauri::AppHandle, st: State<'_, AppState>, old_password: String, new_password: String) -> R<()> {
+    let _rmw = VAULT_RMW.lock().await;
     touch(&st)?;
     check_password_strength(&new_password)?;
     let (f, p) = open_vault(&app, &st, old_password).await?;
@@ -691,8 +733,14 @@ async fn params(st: &AppState) -> R<Params> {
     if min_fee > 100_000 {
         return Err("Podejrzanie wysoka opłata minimalna – sprawdź węzeł".into());
     }
+    // opłata za bajt też pochodzi z węzła: bez limitu węzeł mógł zawyżyć opłatę
+    // (spalaną w sieci), a skrajne wartości przepełniały u64 (panic => abort)
+    let fee_per_byte = p["fee"].as_u64().unwrap_or(0);
+    if fee_per_byte > 1_000 {
+        return Err("Podejrzanie wysoka opłata za bajt – sprawdź węzeł".into());
+    }
     Ok(Params {
-        fee_per_byte: p["fee"].as_u64().unwrap_or(0),
+        fee_per_byte,
         min_fee,
         last_round: p["last-round"].as_u64().ok_or("Brak numeru rundy")?,
         gen,
@@ -716,7 +764,7 @@ fn base_txn(kind: tx::Kind, snd: address::Addr, p: &Params) -> tx::Txn {
 }
 
 fn fee_for(p: &Params, size: usize) -> u64 {
-    p.min_fee.max(p.fee_per_byte * size as u64)
+    p.min_fee.max(p.fee_per_byte.saturating_mul(size as u64))
 }
 
 /// Składa grupę: dla Falcon dodaje 3 transakcje „dummy” (pula rozmiaru LogicSig),
@@ -848,8 +896,8 @@ async fn prepare_send(st: State<'_, AppState>, id: String, to: String, amount: S
     let fee: u64 = group.iter().map(|t| t.fee).sum();
     let balance = acct["amount"].as_u64().unwrap_or(0);
     let minb = acct["min-balance"].as_u64().unwrap_or(100_000);
-    let algo_out = fee + if is_usdc { 0 } else { amt };
-    if balance < algo_out + minb {
+    let algo_out = fee.saturating_add(if is_usdc { 0 } else { amt });
+    if balance < algo_out.saturating_add(minb) {
         return Err(format!(
             "Za mało ALGO: potrzeba {} + rezerwa minimalna {} ALGO, dostępne {}",
             format_amount(algo_out),
@@ -926,6 +974,7 @@ async fn prepare_optin(st: State<'_, AppState>, id: String, asset: Option<u64>) 
 /// z tej samej frazy (jak w Pera), więc nowej frazy nie ma.
 #[tauri::command]
 async fn rekey_begin(app: tauri::AppHandle, st: State<'_, AppState>, password: String, id: String) -> R<Value> {
+    let _rmw = VAULT_RMW.lock().await;
     touch(&st)?;
     let (f, mut p) = open_vault(&app, &st, password.clone()).await?;
     let a = p.accounts.iter_mut().find(|a| a.id == id).ok_or("Nie ma takiego konta")?;
@@ -1077,6 +1126,10 @@ async fn get_settings(st: State<'_, AppState>) -> R<net::NodeSettings> {
 
 #[tauri::command]
 async fn set_settings(st: State<'_, AppState>, settings: net::NodeSettings) -> R<()> {
+    // zmiana węzłów (źródła sald, opłat i symulacji) tylko po odblokowaniu portfela
+    if vault::vault_path(&st.dir).exists() {
+        touch(&st)?;
+    }
     net::validate_url(&settings.algod_url)?;
     net::validate_url(&settings.indexer_url)?;
     // sprawdź, czy węzeł to MainNet
@@ -1248,6 +1301,7 @@ async fn quick_status(app: tauri::AppHandle, st: State<'_, AppState>) -> R<Value
 
 /// Zapewnia istnienie klucza profilu w sejfie; zwraca go wraz z widokami kont.
 async fn ensure_quick_key(app: &tauri::AppHandle, st: &AppState, password: String) -> R<(SecretBuf, Vec<AccountView>)> {
+    let _rmw = VAULT_RMW.lock().await;
     let (f, mut p) = open_vault(app, st, password.clone()).await?;
     let views_now: Vec<AccountView> = st.inner.lock().unwrap().accounts.clone().unwrap_or_default();
     if p.quick_key.is_none() {
@@ -1584,31 +1638,24 @@ async fn swap_prepare(st: State<'_, AppState>, quote_id: String) -> R<Value> {
     let names = st.assets.lock().unwrap().clone();
     let to_sign: Vec<bool> = built.signers.iter().map(|s| matches!(s, swap::Signer::User)).collect();
     let r = extgroup::review(&built.txns, &to_sign, &|a| *a == me, &|id| extgroup::known_asset(id).or_else(|| names.get(&id).cloned()).unwrap_or((format!("ASA {id}"), 0)));
-    // kontrola: nie wydajemy więcej tokena wejściowego niż zadeklarowano
+    // kontrola: router może wydać wyłącznie sprzedawany token (w zadeklarowanej kwocie),
+    // bez zamykania pozycji, clawbacku, innych tokenów i dodatkowego ALGO
     let mut blockers = r.blockers.clone();
-    let spent_from = r.out.iter().map(|_| ()).count();
-    let _ = spent_from;
-    let total_from: u64 = built
-        .txns
-        .iter()
-        .zip(to_sign.iter())
-        .filter(|(_, s)| **s)
-        .map(|(t, _)| match (t.str("type"), from) {
-            (Some("pay"), 0) if t.addr("rcv") != Some(me) => t.u("amt"),
-            (Some("axfer"), f) if f != 0 && t.u("xaid") == f && t.addr("arcv") != Some(me) => t.u("aamt"),
-            _ => 0,
-        })
-        .sum();
-    let tolerance = if from == 0 { 2_000_000 } else { 0 }; // opłaty routera/opt-in w ALGO
-    if total_from > amount + tolerance {
-        blockers.push("Router chce pobrać więcej tokena wejściowego niż kwota wymiany – odrzucono".into());
+    for b in swap::policy(&built.txns, &to_sign, &me, from, amount) {
+        if !blockers.contains(&b) {
+            blockers.push(b);
+        }
     }
     let _ = to;
     let mut rv = review_json(&r, sim.as_ref());
     rv["blockers"] = json!(blockers);
     let did = wallet::new_id();
     let ok = blockers.is_empty() && sim.as_ref().map(|s| s.failure.is_none()).unwrap_or(true);
-    st.swaps.lock().unwrap().insert(did.clone(), SwapDraft { account_id, signer, txns: built.txns, router: built.signers, created: Instant::now() });
+    {
+        let mut sw = st.swaps.lock().unwrap();
+        sw.retain(|_, d| d.created.elapsed() < DRAFT_TTL);
+        sw.insert(did.clone(), SwapDraft { account_id, signer, txns: built.txns, router: built.signers, created: Instant::now(), blocked: !ok });
+    }
     rv["draft_id"] = json!(did);
     rv["ok"] = json!(ok);
     rv["signature"] = json!(signature_label(signer));
@@ -1621,6 +1668,9 @@ async fn swap_confirm(app: tauri::AppHandle, st: State<'_, AppState>, draft_id: 
     let d = st.swaps.lock().unwrap().remove(&draft_id).ok_or("Swap wygasł – przygotuj go ponownie")?;
     if d.created.elapsed() > DRAFT_TTL {
         return Err("Swap wygasł – przygotuj go ponownie".into());
+    }
+    if d.blocked {
+        return Err("Ten swap został zablokowany przez politykę portfela".into());
     }
     let (_, p) = open_vault(&app, &st, password).await?;
     let rec_idx = p.accounts.iter().position(|a| a.id == d.account_id).ok_or("Nie ma takiego konta")?;
@@ -1664,7 +1714,7 @@ fn wc_pair(st: State<AppState>, uri: String) -> R<()> {
 
 #[tauri::command]
 async fn wc_poll(st: State<'_, AppState>) -> R<Value> {
-    touch(&st)?;
+    check_lock(&st, false)?;
     st.wc.ensure();
     for r in st.wc.take_auto() {
         let res = multichain::ada_wc_auto(&st, &r).await;

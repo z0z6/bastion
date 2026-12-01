@@ -450,11 +450,13 @@ impl Val {
         Val { coin: c, assets: BTreeMap::new() }
     }
     pub fn add(&mut self, o: &Val) {
-        self.coin += o.coin;
+        // wartości z transakcji dAppa – bez paniki przy przepełnieniu (panic=abort)
+        self.coin = self.coin.saturating_add(o.coin);
         for (p, m) in &o.assets {
             let e = self.assets.entry(*p).or_default();
             for (n, q) in m {
-                *e.entry(n.clone()).or_default() += q;
+                let x = e.entry(n.clone()).or_default();
+                *x = x.saturating_add(*q);
             }
         }
     }
@@ -750,7 +752,13 @@ pub fn plan_send(utxos: &[Utxo], to: &[u8], send: &Val, all: bool, change: &[u8]
 pub struct Rd<'a> {
     pub b: &'a [u8],
     pub p: usize,
+    /// głębokość zagnieżdżenia w `skip` – dane pochodzą od dAppa (cardano_signTx,
+    /// cardano_submitTx obsługiwane automatycznie), więc bez limitu głęboko
+    /// zagnieżdżone tablice przepełniały stos i zamykały aplikację
+    depth: u32,
 }
+
+const MAX_CBOR_DEPTH: u32 = 64;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Len {
@@ -760,7 +768,7 @@ pub enum Len {
 
 impl<'a> Rd<'a> {
     pub fn new(b: &'a [u8]) -> Self {
-        Rd { b, p: 0 }
+        Rd { b, p: 0, depth: 0 }
     }
     fn byte(&mut self) -> Result<u8, String> {
         let x = *self.b.get(self.p).ok_or("CBOR: koniec danych")?;
@@ -768,12 +776,16 @@ impl<'a> Rd<'a> {
         Ok(x)
     }
     fn take(&mut self, n: usize) -> Result<&'a [u8], String> {
-        if self.p + n > self.b.len() {
-            return Err("CBOR: koniec danych".into());
-        }
-        let s = &self.b[self.p..self.p + n];
-        self.p += n;
+        // długość pochodzi z nagłówka CBOR (do 2^64-1): bez checked_add przepełnienie
+        // przy overflow-checks + panic=abort zamykało portfel
+        let end = self.p.checked_add(n).filter(|e| *e <= self.b.len()).ok_or("CBOR: koniec danych")?;
+        let s = &self.b[self.p..end];
+        self.p = end;
         Ok(s)
+    }
+    fn take_len(&mut self, n: u64) -> Result<&'a [u8], String> {
+        let n = usize::try_from(n).map_err(|_| "CBOR: koniec danych".to_string())?;
+        self.take(n)
     }
     pub fn peek_major(&self) -> Result<u8, String> {
         Ok(self.b.get(self.p).ok_or("CBOR: koniec danych")? >> 5)
@@ -819,11 +831,15 @@ impl<'a> Rd<'a> {
     }
     pub fn bytes(&mut self) -> Result<Vec<u8>, String> {
         match self.untag()? {
-            (2, Len::Def(n)) => Ok(self.take(n as usize)?.to_vec()),
+            (2, Len::Def(n)) => Ok(self.take_len(n)?.to_vec()),
             (2, Len::Indef) => {
                 let mut v = vec![];
                 while !self.at_break() {
-                    v.extend(self.bytes()?);
+                    // RFC 8949: fragmenty ciągu nieokreślonej długości muszą mieć długość określoną
+                    match self.untag()? {
+                        (2, Len::Def(n)) => v.extend_from_slice(self.take_len(n)?),
+                        _ => return Err("CBOR: zły fragment bajtów".into()),
+                    }
                 }
                 self.p += 1;
                 Ok(v)
@@ -853,13 +869,22 @@ impl<'a> Rd<'a> {
         }
     }
     pub fn skip(&mut self) -> Result<(), String> {
+        if self.depth >= MAX_CBOR_DEPTH {
+            return Err("CBOR: zbyt głębokie zagnieżdżenie".into());
+        }
+        self.depth += 1;
+        let r = self.skip_inner();
+        self.depth -= 1;
+        r
+    }
+    fn skip_inner(&mut self) -> Result<(), String> {
         let (m, l) = self.head()?;
         match (m, l) {
             (0 | 1 | 7, Len::Def(_)) => {
                 // w major 7 kodowanie 25/26/27 to liczby zmiennoprzecinkowe – długość już pobrana
             }
             (2 | 3, Len::Def(n)) => {
-                self.take(n as usize)?;
+                self.take_len(n)?;
             }
             (2 | 3, Len::Indef) => {
                 while !self.at_break() {

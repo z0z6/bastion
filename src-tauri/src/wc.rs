@@ -88,6 +88,7 @@ pub struct NsReq {
     pub required: bool,
 }
 const FIVE_MIN: u64 = 300;
+const MAX_PENDING_PER_SESSION: usize = 16;
 const ONE_DAY: u64 = 86400;
 const SEVEN_DAYS: u64 = 7 * 86400;
 
@@ -544,6 +545,12 @@ impl Wc {
                 if s.requests.iter().any(|q| q.rpc_id == id && q.topic == topic) {
                     return;
                 }
+                // dApp nie może zalać portfela żądaniami (pamięć, okna jedno po drugim)
+                if s.requests.iter().filter(|q| q.topic == topic).count() >= MAX_PENDING_PER_SESSION {
+                    drop(s);
+                    self.respond_error(topic, &sym, id, 5000, "Zbyt wiele oczekujących żądań", 1109);
+                    return;
+                }
                 s.requests.push(Request {
                     id: format!("{}", self.next_id()),
                     rpc_id: id,
@@ -644,7 +651,7 @@ impl Wc {
         let methods: Vec<String> = reqs.iter().flat_map(|r| r.methods.clone()).collect();
         let events: Vec<String> = reqs.iter().flat_map(|r| r.events.clone()).collect();
         let mut s = self.st.lock().unwrap();
-        if s.proposals.iter().any(|x| x.rpc_id == rpc_id) {
+        if s.proposals.iter().any(|x| x.rpc_id == rpc_id) || s.proposals.len() >= MAX_PENDING_PER_SESSION {
             return;
         }
         s.proposals.push(Proposal {
@@ -698,7 +705,8 @@ impl Wc {
         }
         self.st.lock().unwrap().pairings.insert(
             topic.to_string(),
-            Pairing { topic: topic.to_string(), sym_key: sym.to_ascii_lowercase(), expiry: expiry.max(now() + FIVE_MIN) },
+            // expiryTimestamp pochodzi z linku – bez górnej granicy parowanie żyło dowolnie długo
+            Pairing { topic: topic.to_string(), sym_key: sym.to_ascii_lowercase(), expiry: expiry.clamp(now() + FIVE_MIN, now() + ONE_DAY) },
         );
         self.save();
         let running = self.tx.lock().unwrap().as_ref().map(|t| !t.is_closed()).unwrap_or(false);

@@ -155,7 +155,13 @@ pub fn enable_pin(dir: &Path, kp: &[u8], pin: &str, dk: &dyn DeviceKey, views: &
     write_profile(dir, kp, views)
 }
 
+/// Próby PIN są szeregowane (równoległe wywołania czytały ten sam licznik i każde
+/// zapisywało `fails + 1`, więc limit 5 prób dało się obejść), a próba jest liczona
+/// PRZED sprawdzeniem – przerwanie procesu w trakcie Argon2 nie zeruje licznika.
+static PIN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub fn unlock_pin(dir: &Path, pin: &str, dk: &dyn DeviceKey) -> Result<Vec<AccountView>, String> {
+    let _g = PIN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut q = load(dir);
     let slot = q.pin.clone().ok_or("PIN nie jest ustawiony")?;
     if slot.fails >= MAX_FAILS {
@@ -163,6 +169,11 @@ pub fn unlock_pin(dir: &Path, pin: &str, dk: &dyn DeviceKey) -> Result<Vec<Accou
         store(dir, &q)?;
         return Err("Zbyt wiele błędnych PIN-ów – użyj hasła".into());
     }
+    let fails = slot.fails + 1;
+    if let Some(s) = q.pin.as_mut() {
+        s.fails = fails;
+    }
+    store(dir, &q)?;
     let dev = dk.unwrap(&BASE64.decode(slot.dev.as_bytes()).map_err(|_| "b64")?)?;
     let salt = BASE64.decode(slot.salt.as_bytes()).map_err(|_| "b64")?;
     let k = pin_key(pin, &salt, slot.m_kib.max(65_536), slot.t.max(2), dev.as_slice())?;
@@ -175,16 +186,11 @@ pub fn unlock_pin(dir: &Path, pin: &str, dk: &dyn DeviceKey) -> Result<Vec<Accou
             read_profile(dir, kp.as_slice())
         }
         Err(_) => {
-            let left;
-            {
-                let s = q.pin.as_mut().unwrap();
-                s.fails += 1;
-                left = MAX_FAILS.saturating_sub(s.fails);
-            }
+            let left = MAX_FAILS.saturating_sub(fails);
             if left == 0 {
                 q.pin = None;
+                store(dir, &q)?;
             }
-            store(dir, &q)?;
             Err(if left == 0 {
                 "Błędny PIN. Limit prób wyczerpany – PIN został usunięty, użyj hasła".into()
             } else {

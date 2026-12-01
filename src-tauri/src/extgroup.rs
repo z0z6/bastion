@@ -102,14 +102,15 @@ pub fn review(txns: &[D], to_sign: &[bool], ours: &dyn Fn(&Addr) -> bool, asset_
             if ty == "keyreg" || ty == "acfg" || ty == "afrz" {
                 r.warnings.push(format!("Transakcja {} to nietypowa operacja ({ty})", i + 1));
             }
-            eff.fees += t.u("fee");
+            eff.fees = eff.fees.saturating_add(t.u("fee"));
         }
         let (title, detail) = match ty.as_str() {
             "pay" => {
                 let rcv = t.addr("rcv").unwrap_or([0; 32]);
                 let amt = t.u("amt");
                 if sign && rcv != snd {
-                    *eff.out.entry(0).or_default() += amt;
+                    let e = eff.out.entry(0).or_default();
+                    *e = e.saturating_add(amt);
                 }
                 (format!("Płatność {} ALGO", format_amount(amt)), format!("{} → {}", short(&snd), short(&rcv)))
             }
@@ -122,7 +123,8 @@ pub fn review(txns: &[D], to_sign: &[bool], ours: &dyn Fn(&Addr) -> bool, asset_
                     (format!("Włączenie tokena {name}"), format!("ASA {id}"))
                 } else {
                     if sign && rcv != snd {
-                        *eff.out.entry(id).or_default() += amt;
+                        let e = eff.out.entry(id).or_default();
+                        *e = e.saturating_add(amt);
                     }
                     (format!("Przelew {} {name}", fmt_units(amt, dec)), format!("{} → {}", short(&snd), short(&rcv)))
                 }

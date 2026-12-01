@@ -247,10 +247,12 @@ pub fn store(dir: &Path, f: &VaultFile) -> Result<(), String> {
         fh.write_all(&data).map_err(|e| e.to_string())?;
         fh.sync_all().map_err(|e| e.to_string())?;
     }
-    if p.exists() {
-        let _ = std::fs::copy(&p, dir.join("vault.bastion.bak"));
-    }
     std::fs::rename(&tmp, &p).map_err(|e| e.to_string())?;
+    // Kopia .bak NIE jest tworzona (nikt jej nie czytał – zapis jest atomowy przez
+    // rename). Przetrzymywała poprzednią wersję sejfu: po zmianie hasła stare hasło
+    // nadal ją otwierało, a po „usunięciu konta z urządzenia” jego klucz zostawał
+    // na dysku. Usuń kopie z wcześniejszych wersji.
+    let _ = std::fs::remove_file(dir.join("vault.bastion.bak"));
     #[cfg(unix)]
     if let Ok(d) = std::fs::File::open(dir) {
         let _ = d.sync_all();

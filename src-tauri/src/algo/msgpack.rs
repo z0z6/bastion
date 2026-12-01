@@ -278,6 +278,11 @@ fn dec_map(b: &[u8], p: &mut usize, n: usize, depth: usize) -> Result<D, String>
             D::U(x) => x.to_string(),
             _ => return Err("msgpack: klucz mapy nie jest tekstem".into()),
         };
+        // zduplikowane klucze: nasz przegląd czyta pierwszy, a kanoniczne
+        // ponowne kodowanie ich nie usuwa – odrzucamy niejednoznaczne dane
+        if v.iter().any(|(kk, _)| *kk == k) {
+            return Err("msgpack: zduplikowany klucz mapy".into());
+        }
         let val = dec(b, p, depth + 1)?;
         v.push((k, val));
     }

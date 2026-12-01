@@ -145,6 +145,7 @@ pub async fn chain_add(
     alg: Option<String>,
 ) -> R<Value> {
     touch(&st)?;
+    let _rmw = crate::VAULT_RMW.lock().await;
     let ch = Chain::parse(&chain)?;
     let (f, mut p) = open_vault(&app, &st, password.clone()).await?;
     if p.accounts.len() >= 80 {
@@ -1147,8 +1148,8 @@ pub async fn chain_prepare_send(st: State<'_, AppState>, id: String, to: String,
                     if gas > 21_000 {
                         warnings.push("Odbiorca to kontrakt – przelew wywoła jego kod".into());
                     }
-                    if bal < wei + fee.max_price() * gas as u128 {
-                        return Err(format!("Za mało XDC (dostępne {}, opłata maks. {})", chains::fmt_units(bal, 18), chains::fmt_units(fee.max_price() * gas as u128, 18)));
+                    if bal < wei.saturating_add(fee.max_price().saturating_mul(gas as u128)) {
+                        return Err(format!("Za mało XDC (dostępne {}, opłata maks. {})", chains::fmt_units(bal, 18), chains::fmt_units(fee.max_price().saturating_mul(gas as u128), 18)));
                     }
                     (evm::Tx { nonce, gas, to: Some(dest), value: wei, data: vec![], fee: fee.clone() }, chains::fmt_units(wei, 18), "XDC".to_string())
                 }
@@ -1172,13 +1173,13 @@ pub async fn chain_prepare_send(st: State<'_, AppState>, id: String, to: String,
                     let data = evm::call_transfer(&dest, &evm::u256_from_u128(units));
                     let est = evm::estimate_gas(&n, &me, Some(&ta), 0, &data).await.map_err(|e| format!("Symulacja przelewu tokenu nie powiodła się: {e}"))?;
                     let gas = est + est / 5;
-                    if bal < fee.max_price() * gas as u128 {
+                    if bal < fee.max_price().saturating_mul(gas as u128) {
                         return Err("Za mało XDC na opłatę".into());
                     }
                     (evm::Tx { nonce, gas, to: Some(ta), value: 0, data, fee: fee.clone() }, chains::fmt_units(units, dec), t.code)
                 }
             };
-            let fee_txt = format!("maks. {} XDC", chains::fmt_units(tx.fee.max_price() * tx.gas as u128, 18));
+            let fee_txt = format!("maks. {} XDC", chains::fmt_units(tx.fee.max_price().saturating_mul(tx.gas as u128), 18));
             let mut dv = draft_view(&format!("Wyślij {code}"), &v.address, &evm::to_xdc(&dest), &amount_text, &code, fee_txt, &sig_label(ch, Use::Main, v.alg.as_deref()), warnings, 1);
             dv["draft_id"] = json!(store_cdraft(&st, ChainDraft { account_id: id, created: Instant::now(), kind: DraftKind::Xdc { tx } }));
             Ok(dv)
@@ -2205,8 +2206,9 @@ pub async fn wc_review_chain(st: &AppState, id: &str, req: &wc::Request) -> R<Va
             let fee = evm::fee(&n).await?;
             let nonce = evm::nonce(&n, &me).await?;
             let bal = evm::balance(&n, &me).await?;
-            let max_cost = fee.max_price() * gas as u128;
-            if bal < max_cost + dt.value {
+            // dt.value pochodzi od dAppa (do 2^128-1) – bez nasycenia przepełnienie zamykało portfel
+            let max_cost = fee.max_price().saturating_mul(gas as u128);
+            if bal < max_cost.saturating_add(dt.value) {
                 rv.warnings.push(format!("Za mało XDC na kwotę i opłatę (dostępne {})", chains::fmt_units(bal, 18)));
             }
             rv.fees = format!("maks. {} XDC", chains::fmt_units(max_cost, 18));

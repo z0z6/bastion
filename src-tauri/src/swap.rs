@@ -180,6 +180,78 @@ pub fn assemble(resp: &Value, me: &Addr, app_optins: &[u64], falcon: bool, p: &G
     Ok(Built { txns, signers })
 }
 
+/// Maksymalne ALGO (poza opłatami sieci), które może wyjść z konta „przy okazji”
+/// swapu – np. rezerwa za dołączenie do aplikacji. Wcześniej 2 ALGO i tylko gdy
+/// sprzedawane było ALGO; przy sprzedaży tokena wypływ ALGO nie był liczony wcale.
+pub const ALGO_SIDE_TOLERANCE: u64 = 500_000;
+/// Górny limit łącznych opłat sieci za naszą część grupy swapu.
+pub const MAX_SWAP_FEES: u64 = 1_000_000;
+
+/// Polityka dla transakcji routera, które podpisuje użytkownik. Router to strona
+/// trzecia (API przez internet) – jego przejęcie nie może pozwolić na wyprowadzenie
+/// środków innych niż sprzedawany token w zadeklarowanej kwocie.
+pub fn policy(txns: &[D], to_sign: &[bool], me: &Addr, from: u64, amount: u64) -> Vec<String> {
+    let mut b = vec![];
+    let mut out_from: u64 = 0;
+    let mut out_algo_side: u64 = 0;
+    let mut fees: u64 = 0;
+    for (i, (t, s)) in txns.iter().zip(to_sign.iter()).enumerate() {
+        if !*s {
+            continue;
+        }
+        let n = i + 1;
+        fees = fees.saturating_add(t.u("fee"));
+        if t.addr("close").is_some() || t.addr("aclose").is_some() {
+            b.push(format!("Transakcja {n} zamyka konto lub pozycję tokena – router nie może tego robić"));
+        }
+        if t.addr("rekey").is_some() {
+            b.push(format!("Transakcja {n} zmienia klucz konta – odrzucono"));
+        }
+        match t.str("type") {
+            Some("pay") => {
+                if t.addr("rcv") != Some(*me) {
+                    let a = t.u("amt");
+                    if from == 0 {
+                        out_from = out_from.saturating_add(a);
+                    } else {
+                        out_algo_side = out_algo_side.saturating_add(a);
+                    }
+                }
+            }
+            Some("axfer") => {
+                if t.addr("asnd").is_some() {
+                    b.push(format!("Transakcja {n} to operacja clawback – odrzucono"));
+                }
+                let a = t.u("aamt");
+                if a > 0 && t.addr("arcv") != Some(*me) {
+                    if from != 0 && t.u("xaid") == from {
+                        out_from = out_from.saturating_add(a);
+                    } else {
+                        b.push(format!("Transakcja {n} wysyła token (ASA {}), którego nie sprzedajesz – odrzucono", t.u("xaid")));
+                    }
+                }
+            }
+            Some("appl") => {
+                if t.u("apan") > 1 {
+                    b.push(format!("Transakcja {n} zamyka, czyści, aktualizuje lub usuwa aplikację – odrzucono"));
+                }
+            }
+            other => b.push(format!("Transakcja {n} ma nieoczekiwany typ ({}) – odrzucono", other.unwrap_or("?"))),
+        }
+    }
+    let tol = if from == 0 { ALGO_SIDE_TOLERANCE } else { 0 };
+    if out_from > amount.saturating_add(tol) {
+        b.push("Router chce pobrać więcej tokena wejściowego niż kwota wymiany – odrzucono".into());
+    }
+    if out_algo_side > ALGO_SIDE_TOLERANCE {
+        b.push("Router chce pobrać ALGO poza kwotą wymiany – odrzucono".into());
+    }
+    if fees > MAX_SWAP_FEES {
+        b.push("Opłaty sieci za swap przekraczają 1 ALGO – odrzucono".into());
+    }
+    b
+}
+
 /// Nadaje identyfikator grupy.
 pub fn set_group(txns: &mut [D]) {
     if txns.len() < 2 {

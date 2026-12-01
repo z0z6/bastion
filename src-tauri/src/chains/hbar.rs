@@ -727,7 +727,10 @@ pub fn review_body(body: &[u8], me: &Id, token_meta: &dyn Fn(&Id) -> Option<(Str
             44 => {
                 known = true;
                 rv.lines.push(Line::op(1, "Podpis zaplanowanej transakcji (treść niewidoczna)"));
-                rv.warnings.push("Podpisujesz zaplanowaną transakcję – jej treści nie da się tu pokazać".into());
+                // ScheduleSign dokłada nasz podpis do transakcji, której treści nie
+                // sprawdzamy – mogłaby to być zmiana klucza konta (CryptoUpdate) albo
+                // przelew całego salda, czyli dokładnie to, co blokujemy wprost.
+                rv.blockers.push("Podpis zaplanowanej transakcji (ScheduleSign) – Bastion nie widzi jej treści, więc jej nie podpisze".into());
             }
             52 => {
                 known = true;

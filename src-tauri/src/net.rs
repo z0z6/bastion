@@ -55,27 +55,37 @@ pub struct NodeSettings {
 }
 
 pub fn validate_url(u: &str) -> Result<(), String> {
+    use std::net::IpAddr;
     if u.is_empty() {
         return Ok(());
     }
-    let lower = u.to_ascii_lowercase();
-    if lower.starts_with("https://") {
-        return Ok(());
+    // Pełne parsowanie URL zamiast porównywania prefiksów: wcześniej
+    // `http://10.0.0.1@evil.example/` (userinfo) albo `http://127.evil.example/`
+    // przechodziły jako „sieć lokalna”, czyli ruch bez TLS do dowolnego hosta.
+    let url = reqwest::Url::parse(u.trim()).map_err(|_| "Niepoprawny adres węzła".to_string())?;
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err("Adres węzła nie może zawierać nazwy użytkownika ani hasła".into());
     }
-    if let Some(rest) = lower.strip_prefix("http://") {
-        let host = rest.split(['/', ':']).next().unwrap_or("");
-        let private = host == "localhost"
-            || host.starts_with("127.")
-            || host.starts_with("10.")
-            || host.starts_with("192.168.")
-            || (host.starts_with("172.")
-                && host.split('.').nth(1).and_then(|o| o.parse::<u8>().ok()).map(|o| (16..=31).contains(&o)).unwrap_or(false));
-        if private {
-            return Ok(());
+    let host = url.host().ok_or("Adres węzła bez hosta")?;
+    match url.scheme() {
+        "https" => Ok(()),
+        "http" => {
+            let private = match host {
+                url::Host::Domain(d) => d.eq_ignore_ascii_case("localhost"),
+                url::Host::Ipv4(ip) => {
+                    let ip = IpAddr::V4(ip);
+                    ip.is_loopback() || matches!(ip, IpAddr::V4(v) if v.is_private() || v.is_link_local())
+                }
+                url::Host::Ipv6(ip) => ip.is_loopback() || (ip.segments()[0] & 0xfe00) == 0xfc00,
+            };
+            if private {
+                Ok(())
+            } else {
+                Err("HTTP dozwolone tylko dla węzła w sieci lokalnej – użyj https://".into())
+            }
         }
-        return Err("HTTP dozwolone tylko dla węzła w sieci lokalnej – użyj https://".into());
+        _ => Err("Adres węzła musi zaczynać się od https://".into()),
     }
-    Err("Adres węzła musi zaczynać się od https://".into())
 }
 
 pub struct Net {

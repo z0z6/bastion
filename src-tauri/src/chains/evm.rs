@@ -634,6 +634,8 @@ pub struct Typed {
     pub primary: String,
     pub domain: Value,
     pub message: Value,
+    /// czy `chainId` faktycznie wchodzi do skrótu domeny (pole typu EIP712Domain)
+    pub chain_id_hashed: bool,
 }
 
 pub fn typed_data(v: &Value) -> Result<Typed, String> {
@@ -653,9 +655,15 @@ pub fn typed_data(v: &Value) -> Result<Typed, String> {
         types.insert("EIP712Domain".into(), Value::Array(fs));
     }
     let primary = v["primaryType"].as_str().ok_or("EIP-712: brak primaryType")?.to_string();
+    // obiekt `domain` może zawierać chainId, którego typ EIP712Domain nie deklaruje –
+    // wtedy chainId NIE jest podpisywany, a przegląd nie może opierać się na `domain`
+    let chain_id_hashed = types["EIP712Domain"]
+        .as_array()
+        .map(|fs| fs.iter().any(|f| f["name"].as_str() == Some("chainId") && f["type"].as_str() == Some("uint256")))
+        .unwrap_or(false);
     let ds = hash_struct("EIP712Domain", &domain, &types, 0)?;
     let ms = hash_struct(&primary, &v["message"], &types, 0)?;
-    Ok(Typed { hash: keccak(&[&[0x19, 0x01], &ds, &ms]), primary, domain, message: v["message"].clone() })
+    Ok(Typed { hash: keccak(&[&[0x19, 0x01], &ds, &ms]), primary, domain, message: v["message"].clone(), chain_id_hashed })
 }
 
 pub fn review_typed(t: &Typed) -> Review {
@@ -668,6 +676,9 @@ pub fn review_typed(t: &Typed) -> Review {
         rv.lines.push(Line::kv("Kontrakt", c));
     }
     match t.domain.get("chainId") {
+        Some(_) if !t.chain_id_hashed => {
+            rv.blockers.push("chainId w domenie nie jest częścią podpisywanego typu EIP712Domain – podpis nie byłby związany z XDC, zablokowano".into());
+        }
         Some(c) => {
             if hex_u128(c).ok() != Some(CHAIN_ID as u128) {
                 rv.blockers.push("Podpis dotyczy innej sieci niż XDC – zablokowano".into());
@@ -757,22 +768,36 @@ pub async fn estimate_gas(net: &Net, from: &[u8; 20], to: Option<&[u8; 20]>, val
     if let Some(t) = to {
         o["to"] = json!(to_0x(t));
     }
-    Ok(hex_u128(&rpc(net, "eth_estimateGas", json!([o])).await?)? as u64)
+    // `as u64` obcinało wartość z węzła, a dalsze `gas + gas / 5` mogło się przepełnić
+    let g = hex_u128(&rpc(net, "eth_estimateGas", json!([o])).await?)?;
+    if g > 30_000_000 {
+        return Err("XDC: węzeł oszacował nierealny limit gazu".into());
+    }
+    Ok(g as u64)
 }
+
+/// Górny limit ceny gazu (1000 gwei). Cenę podaje węzeł RPC (domyślny albo wpisany
+/// przez użytkownika) – bez limitu złośliwy/zepsuty węzeł mógł zawyżyć opłatę
+/// do całego salda, a skrajne wartości przepełniały u128 (panic => abort).
+pub const MAX_GAS_PRICE: u128 = 1_000_000_000_000;
 
 /// Opłata: EIP-1559, jeśli blok ma baseFeePerGas, inaczej klasyczna cena gazu.
 pub async fn fee(net: &Net) -> Result<Fee, String> {
     let gp = hex_u128(&rpc(net, "eth_gasPrice", json!([])).await?)?;
     let blk = rpc(net, "eth_getBlockByNumber", json!(["latest", false])).await?;
-    match blk.get("baseFeePerGas").filter(|x| !x.is_null()) {
+    let f = match blk.get("baseFeePerGas").filter(|x| !x.is_null()) {
         Some(b) => {
             let base = hex_u128(b)?;
             let prio = rpc(net, "eth_maxPriorityFeePerGas", json!([])).await.ok().and_then(|v| hex_u128(&v).ok()).unwrap_or(0);
-            let max_fee = (base * 2 + prio).max(gp);
-            Ok(Fee::Eip1559 { max_fee, max_priority: prio.min(max_fee) })
+            let max_fee = base.saturating_mul(2).saturating_add(prio).max(gp);
+            Fee::Eip1559 { max_fee, max_priority: prio.min(max_fee) }
         }
-        None => Ok(Fee::Legacy { gas_price: gp + gp / 10 }),
+        None => Fee::Legacy { gas_price: gp.saturating_add(gp / 10) },
+    };
+    if f.max_price() > MAX_GAS_PRICE {
+        return Err("XDC: węzeł podał podejrzanie wysoką cenę gazu – sprawdź węzeł RPC".into());
     }
+    Ok(f)
 }
 
 pub async fn send_raw(net: &Net, raw: &[u8]) -> Result<String, String> {

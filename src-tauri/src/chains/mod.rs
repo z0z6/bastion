@@ -61,8 +61,10 @@ pub struct Review {
 
 impl Review {
     pub fn add_out(&mut self, name: &str, units: u128, dec: u32) {
+        // kwoty pochodzą od dAppa – przepełnienie przy overflow-checks + panic=abort
+        // zamykałoby cały portfel, więc sumujemy z nasyceniem
         if let Some(x) = self.acc.iter_mut().find(|x| x.0 == name) {
-            x.1 += units;
+            x.1 = x.1.saturating_add(units);
         } else {
             self.acc.push((name.to_string(), units, dec));
         }
