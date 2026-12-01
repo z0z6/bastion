@@ -47,7 +47,7 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = ["c
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 x25519-dalek = { version = "2", features = ["static_secrets", "zeroize"] }
 bs58 = "0.5"
-k256 = { version = "0.13", default-features = false, features = ["ecdsa", "std", "arithmetic"] }
+k256 = { version = "0.14", default-features = false, features = ["ecdsa", "std", "arithmetic"] }
 ripemd = "0.1"
 blake2 = "0.10"
 

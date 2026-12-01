@@ -99,7 +99,7 @@ pub fn slip10_ed25519(seed: &[u8], path: &[u32]) -> SecretBuf {
 
 /// BIP-32 secp256k1. Zwraca 32-bajtowy klucz prywatny.
 pub fn bip32_secp256k1(seed: &[u8], path: &[u32]) -> Result<SecretBuf, String> {
-    use k256::elliptic_curve::sec1::ToEncodedPoint;
+    use k256::elliptic_curve::sec1::ToSec1Point;
     use k256::elliptic_curve::PrimeField;
     use k256::{Scalar, SecretKey};
     let mut i = hmac512(b"Bitcoin seed", &[seed]);
@@ -111,7 +111,7 @@ pub fn bip32_secp256k1(seed: &[u8], path: &[u32]) -> Result<SecretBuf, String> {
             hmac512(chain.as_slice(), &[&[0u8], key.as_slice(), &idx.to_be_bytes()])
         } else {
             let sk = SecretKey::from_slice(key.as_slice()).map_err(|_| "bip32")?;
-            let pk = sk.public_key().to_encoded_point(true);
+            let pk = sk.public_key().to_sec1_point(true);
             hmac512(chain.as_slice(), &[pk.as_bytes(), &idx.to_be_bytes()])
         };
         let mut il = [0u8; 32];
@@ -154,9 +154,9 @@ pub fn ed25519_sign(seed: &[u8], msg: &[u8]) -> [u8; 64] {
 }
 
 pub fn secp_public(sk: &[u8]) -> Result<[u8; 33], String> {
-    use k256::elliptic_curve::sec1::ToEncodedPoint;
+    use k256::elliptic_curve::sec1::ToSec1Point;
     let k = k256::SecretKey::from_slice(sk).map_err(|_| "secp256k1: zły klucz")?;
-    let p = k.public_key().to_encoded_point(true);
+    let p = k.public_key().to_sec1_point(true);
     let mut out = [0u8; 33];
     out.copy_from_slice(p.as_bytes());
     Ok(out)
@@ -167,7 +167,8 @@ pub fn secp_sign_prehash(sk: &[u8], hash: &[u8; 32]) -> Result<k256::ecdsa::Sign
     use k256::ecdsa::signature::hazmat::PrehashSigner;
     let k = k256::ecdsa::SigningKey::from_slice(sk).map_err(|_| "secp256k1: zły klucz")?;
     let sig: k256::ecdsa::Signature = k.sign_prehash(hash).map_err(|_| "secp256k1: podpis")?;
-    Ok(sig.normalize_s().unwrap_or(sig))
+    // ecdsa 0.17: normalize_s zawsze zwraca podpis z niskim S
+    Ok(sig.normalize_s())
 }
 
 pub fn sha256(parts: &[&[u8]]) -> [u8; 32] {

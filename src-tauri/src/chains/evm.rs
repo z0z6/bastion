@@ -29,9 +29,9 @@ pub fn keccak(parts: &[&[u8]]) -> [u8; 32] {
 // ---------------- adresy ----------------
 
 pub fn address_of_public(compressed: &[u8]) -> Result<[u8; 20], String> {
-    use k256::elliptic_curve::sec1::ToEncodedPoint;
+    use k256::elliptic_curve::sec1::ToSec1Point;
     let pk = k256::PublicKey::from_sec1_bytes(compressed).map_err(|_| "secp256k1: zły klucz publiczny")?;
-    let un = pk.to_encoded_point(false);
+    let un = pk.to_sec1_point(false);
     let h = keccak(&[&un.as_bytes()[1..]]);
     Ok(h[12..].try_into().unwrap())
 }
@@ -98,11 +98,9 @@ impl EKey {
     pub fn sign_hash(&self, h: &[u8; 32]) -> Result<([u8; 32], [u8; 32], u8), String> {
         use k256::ecdsa::SigningKey;
         let k = SigningKey::from_slice(self.secret.as_slice()).map_err(|_| "secp256k1: zły klucz")?;
-        let (sig, rid) = k.sign_prehash_recoverable(h).map_err(|_| "secp256k1: podpis")?;
-        let (sig, rid) = match sig.normalize_s() {
-            Some(n) => (n, k256::ecdsa::RecoveryId::new(!rid.is_y_odd(), rid.is_x_reduced())),
-            None => (sig, rid),
-        };
+        // ecdsa 0.17 dla secp256k1 (NORMALIZE_S = true) sam normalizuje S do niskiej
+        // połówki i odwraca bit parzystości Y w RecoveryId – ręczna korekta byłaby podwójna
+        let (sig, rid) = k.sign_prehash_recoverable(h);
         let b = sig.to_bytes();
         Ok((b[..32].try_into().unwrap(), b[32..].try_into().unwrap(), rid.to_byte()))
     }

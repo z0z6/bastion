@@ -238,13 +238,13 @@ impl HKey {
     /// Adres EVM (tylko ECDSA).
     #[allow(dead_code)]
     pub fn evm_address(&self) -> Option<String> {
-        use k256::elliptic_curve::sec1::ToEncodedPoint;
+        use k256::elliptic_curve::sec1::ToSec1Point;
         use sha3::Digest;
         if self.alg != Alg::Ecdsa {
             return None;
         }
         let pk = k256::PublicKey::from_sec1_bytes(&self.public).ok()?;
-        let un = pk.to_encoded_point(false);
+        let un = pk.to_sec1_point(false);
         let h = sha3::Keccak256::digest(&un.as_bytes()[1..]);
         Some(format!("0x{}", keys::hex(&h[12..])))
     }
