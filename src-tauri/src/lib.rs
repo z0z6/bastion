@@ -6,9 +6,11 @@
 //! i natychmiast zerowane.
 
 mod algo;
+mod chains;
 mod falcon;
 mod extgroup;
 mod hardening;
+mod multichain;
 mod net;
 mod quick;
 mod secure;
@@ -17,7 +19,7 @@ mod vault;
 mod wallet;
 mod wc;
 
-use algo::{address, falcon_account, format_amount, mnemonic, parse_amount, tx, USDC_ASSET_ID};
+use algo::{address, falcon_account, format_amount, mnemonic, tx, USDC_ASSET_ID};
 use data_encoding::BASE64;
 use secure::SecretBuf;
 use serde::Serialize;
@@ -57,6 +59,14 @@ struct AppState {
     assets: Mutex<HashMap<u64, (String, u32)>>,
     quotes: Mutex<HashMap<String, QuoteDraft>>,
     swaps: Mutex<HashMap<String, SwapDraft>>,
+    /// szkice transakcji Stellar / XRPL / Hedera
+    cdrafts: Mutex<HashMap<String, multichain::ChainDraft>>,
+    /// konta Hedera przypisane do kluczy (id rekordu -> 0.0.x)
+    hids: Mutex<HashMap<String, Vec<chains::hbar::Id>>>,
+    /// metadane tokenów Hedera (symbol, miejsca, typ)
+    htok: Mutex<HashMap<String, (String, u32, String)>>,
+    /// przejrzane żądania dAppów (sieci inne niż Algorand)
+    wcx: Mutex<HashMap<String, multichain::WcPending>>,
 }
 
 struct QuoteDraft {
@@ -297,6 +307,7 @@ fn import_rec(phrase: &str, passphrase: String, label: &str, variant: Option<&st
                 pq_address: None,
                 pq_pk: None,
                 created: wallet::now(),
+                ..Default::default()
             })
         }
         25 => {
@@ -322,6 +333,7 @@ fn import_rec(phrase: &str, passphrase: String, label: &str, variant: Option<&st
                     pq_address: Some(pq_addr),
                     pq_pk: Some(wallet::hexs(&k.kp.public)),
                     created: wallet::now(),
+                    ..Default::default()
                 });
             }
             let pq_ent = SecretBuf::from_slice(seed.as_slice());
@@ -338,6 +350,7 @@ fn import_rec(phrase: &str, passphrase: String, label: &str, variant: Option<&st
                 pq_address: Some(pq_addr),
                 pq_pk: Some(wallet::hexs(&k.kp.public)),
                 created: wallet::now(),
+                ..Default::default()
             })
         }
         n => Err(format!("Fraza musi mieć 24 słowa (Falcon) albo 25 słów (Algorand). Podano {n}")),
@@ -369,9 +382,15 @@ async fn unlock(app: tauri::AppHandle, st: State<'_, AppState>, password: String
 
 #[tauri::command]
 fn lock(st: State<AppState>) {
-    let mut i = st.inner.lock().unwrap();
-    i.accounts = None;
-    i.drafts.clear();
+    {
+        let mut i = st.inner.lock().unwrap();
+        i.accounts = None;
+        i.drafts.clear();
+    }
+    st.cdrafts.lock().unwrap().clear();
+    st.wcx.lock().unwrap().clear();
+    st.quotes.lock().unwrap().clear();
+    st.swaps.lock().unwrap().clear();
 }
 
 #[tauri::command]
@@ -422,6 +441,11 @@ async fn reveal_phrase(app: tauri::AppHandle, st: State<'_, AppState>, password:
     touch(&st)?;
     let (_, p) = open_vault(&app, &st, password).await?;
     let a = p.accounts.iter().find(|a| a.id == id).ok_or("Nie ma takiego konta")?;
+    if let Some(ch) = &a.chain {
+        let mut out = chains::backup_of(a)?;
+        out["chain"] = json!(ch);
+        return Ok(out);
+    }
     let mut out = json!({});
     if let Some(e) = &a.falcon_entropy {
         let mut e32 = [0u8; 32];
@@ -772,15 +796,22 @@ async fn prepare_send(st: State<'_, AppState>, id: String, to: String, amount: S
     let v = find_view(&st, &id)?;
     let to_pk = address::decode(&to)?;
     let from_pk = address::decode(&v.address)?;
-    let amt = parse_amount(&amount)?;
+    // "ALGO", "USDC" albo numer ASA (zaufane tokeny)
+    let asa: Option<u64> = match asset.as_str() {
+        "ALGO" => None,
+        "USDC" => Some(USDC_ASSET_ID),
+        s => Some(s.parse::<u64>().map_err(|_| "Nieobsługiwane aktywo".to_string())?),
+    };
+    let (aname, adec) = match asa {
+        Some(a) => asset_meta_strict(&st, a).await?,
+        None => ("ALGO".to_string(), 6),
+    };
+    let amt = parse_units(&amount, adec)?;
     if amt == 0 {
         return Err("Kwota musi być większa od zera".into());
     }
-    let is_usdc = match asset.as_str() {
-        "ALGO" => false,
-        "USDC" => true,
-        _ => return Err("Nieobsługiwane aktywo".into()),
-    };
+    let is_usdc = asa.is_some();
+    let xaid = asa.unwrap_or(0);
     let (acct, p) = tokio::try_join!(fetch_account(&st, &v.address), params(&st))?;
     let auth = acct["auth-addr"].as_str().filter(|s| !s.is_empty());
     let signer = signer_for(&v, auth)?;
@@ -795,21 +826,21 @@ async fn prepare_send(st: State<'_, AppState>, id: String, to: String, amount: S
         warnings.push("Wysyłasz do samego siebie".into());
     }
     let kind = if is_usdc {
-        let held = acct["assets"].as_array().and_then(|a| a.iter().find(|x| x["asset-id"].as_u64() == Some(USDC_ASSET_ID)).cloned());
-        let held = held.ok_or("To konto nie ma włączonego USDC")?;
+        let held = acct["assets"].as_array().and_then(|a| a.iter().find(|x| x["asset-id"].as_u64() == Some(xaid)).cloned());
+        let held = held.ok_or(format!("To konto nie ma włączonego {aname}"))?;
         if held["amount"].as_u64().unwrap_or(0) < amt {
-            return Err("Za mało USDC".into());
+            return Err(format!("Za mało {aname}"));
         }
         if held["is-frozen"].as_bool() == Some(true) {
-            return Err("USDC na tym koncie jest zamrożone przez emitenta".into());
+            return Err(format!("{aname} na tym koncie jest zamrożone przez emitenta"));
         }
-        // odbiorca musi mieć włączone USDC
+        // odbiorca musi mieć włączony token
         let r = fetch_account(&st, &address::encode(&to_pk)).await?;
-        let ok = r["assets"].as_array().map(|a| a.iter().any(|x| x["asset-id"].as_u64() == Some(USDC_ASSET_ID))).unwrap_or(false);
+        let ok = r["assets"].as_array().map(|a| a.iter().any(|x| x["asset-id"].as_u64() == Some(xaid))).unwrap_or(false);
         if !ok {
-            return Err("Odbiorca nie ma włączonego USDC (opt-in) – nie może go przyjąć".into());
+            return Err(format!("Odbiorca nie ma włączonego {aname} (opt-in) – nie może go przyjąć"));
         }
-        tx::Kind::Axfer { xaid: USDC_ASSET_ID, arcv: to_pk, aamt: amt }
+        tx::Kind::Axfer { xaid, arcv: to_pk, aamt: amt }
     } else {
         tx::Kind::Pay { rcv: to_pk, amt }
     };
@@ -834,11 +865,11 @@ async fn prepare_send(st: State<'_, AppState>, id: String, to: String, amount: S
     }
     let dv = DraftView {
         draft_id: String::new(),
-        title: format!("Wyślij {asset}"),
+        title: format!("Wyślij {aname}"),
         from: v.address.clone(),
         to: address::encode(&to_pk),
-        amount: format_amount(amt),
-        asset: asset.clone(),
+        amount: extgroup::fmt_units(amt, adec),
+        asset: aname.clone(),
         fee: format_amount(fee),
         total_algo: format_amount(algo_out),
         signature: signature_label(signer),
@@ -850,34 +881,36 @@ async fn prepare_send(st: State<'_, AppState>, id: String, to: String, amount: S
 }
 
 #[tauri::command]
-async fn prepare_optin(st: State<'_, AppState>, id: String) -> R<DraftView> {
+async fn prepare_optin(st: State<'_, AppState>, id: String, asset: Option<u64>) -> R<DraftView> {
+    let xaid = asset.unwrap_or(USDC_ASSET_ID);
     touch(&st)?;
     let v = find_view(&st, &id)?;
     let from_pk = address::decode(&v.address)?;
     let (acct, p) = tokio::try_join!(fetch_account(&st, &v.address), params(&st))?;
-    if acct["assets"].as_array().map(|a| a.iter().any(|x| x["asset-id"].as_u64() == Some(USDC_ASSET_ID))).unwrap_or(false) {
-        return Err("USDC jest już włączone".into());
+    let (aname, _) = asset_meta(&st, xaid).await;
+    if acct["assets"].as_array().map(|a| a.iter().any(|x| x["asset-id"].as_u64() == Some(xaid))).unwrap_or(false) {
+        return Err(format!("{aname} jest już włączone"));
     }
     let auth = acct["auth-addr"].as_str().filter(|s| !s.is_empty());
     let signer = signer_for(&v, auth)?;
-    let group = build_group(base_txn(tx::Kind::Axfer { xaid: USDC_ASSET_ID, arcv: from_pk, aamt: 0 }, from_pk, &p), signer, &p);
+    let group = build_group(base_txn(tx::Kind::Axfer { xaid, arcv: from_pk, aamt: 0 }, from_pk, &p), signer, &p);
     let fee: u64 = group.iter().map(|t| t.fee).sum();
     let balance = acct["amount"].as_u64().unwrap_or(0);
     let minb = acct["min-balance"].as_u64().unwrap_or(100_000);
     if balance < fee + minb + 100_000 {
         return Err(format!(
-            "Włączenie USDC zwiększa rezerwę o 0.1 ALGO. Potrzeba {} ALGO, dostępne {}",
+            "Włączenie tokenu zwiększa rezerwę o 0.1 ALGO. Potrzeba {} ALGO, dostępne {}",
             format_amount(fee + minb + 100_000),
             format_amount(balance)
         ));
     }
     let dv = DraftView {
         draft_id: String::new(),
-        title: "Włącz USDC".into(),
+        title: format!("Włącz {aname}"),
         from: v.address.clone(),
         to: v.address.clone(),
         amount: "0".into(),
-        asset: "USDC".into(),
+        asset: aname.clone(),
         fee: format_amount(fee),
         total_algo: format_amount(fee),
         signature: signature_label(signer),
@@ -916,7 +949,7 @@ async fn rekey_begin(app: tauri::AppHandle, st: State<'_, AppState>, password: S
         let mut tmp = AccountRec {
             id: String::new(), label: String::new(), address: String::new(), kind: String::new(),
             ed_seed: None, falcon_entropy: None, falcon_pass: None, falcon_address: None,
-            pq_entropy: None, pq_address: None, pq_pk: None, created: 0,
+            pq_entropy: None, pq_address: None, pq_pk: None, created: 0, ..Default::default()
         };
         let w = tauri::async_runtime::spawn_blocking(move || wallet::add_pq_key(&mut tmp).map(|w| (w, tmp)))
             .await
@@ -1052,6 +1085,27 @@ async fn set_settings(st: State<'_, AppState>, settings: net::NodeSettings) -> R
         let p = probe.algod("/v2/transactions/params").await?;
         if p["genesis-hash"].as_str() != Some(algo::MAINNET_GENESIS_HASH_B64) {
             return Err("Ten węzeł nie jest węzłem Algorand MainNet".into());
+        }
+    }
+    net::validate_url(&settings.horizon_url)?;
+    net::validate_url(&settings.xrpl_url)?;
+    net::validate_url(&settings.hedera_mirror_url)?;
+    if !settings.horizon_url.is_empty() {
+        let v = chains::xlm::get(&probe, "/").await?.unwrap_or(Value::Null);
+        if v["network_passphrase"].as_str() != Some(chains::xlm::PASSPHRASE) {
+            return Err("Ten serwer Horizon nie należy do Stellar MainNet".into());
+        }
+    }
+    if !settings.xrpl_url.is_empty() {
+        let v = chains::xrp::rpc(&probe, "server_info", json!({})).await?;
+        if v["info"]["network_id"].as_u64().unwrap_or(0) != 0 || v["info"]["build_version"].is_null() {
+            return Err("Ten węzeł nie należy do XRP Ledger MainNet".into());
+        }
+    }
+    if !settings.hedera_mirror_url.is_empty() {
+        let v = chains::hbar::mirror(&probe, "/api/v1/tokens/0.0.456858").await?.unwrap_or(Value::Null);
+        if v["symbol"].as_str() != Some("USDC") {
+            return Err("Ten Mirror Node nie należy do Hedera MainNet".into());
         }
     }
     if !settings.wc_project_id.is_empty() && (settings.wc_project_id.len() != 32 || !settings.wc_project_id.chars().all(|c| c.is_ascii_hexdigit())) {
@@ -1292,10 +1346,19 @@ async fn asset_meta(st: &AppState, id: u64) -> (String, u32) {
             let unit = p["unit-name"].as_str().or(p["name"].as_str()).unwrap_or("?").chars().take(12).collect::<String>();
             (format!("{unit}"), p["decimals"].as_u64().unwrap_or(0).min(19) as u32)
         }
-        Err(_) => (format!("ASA {id}"), 0),
+        Err(_) => return (format!("ASA {id}"), 0), // nie zapamiętuj błędu
     };
     st.assets.lock().unwrap().insert(id, m.clone());
     m
+}
+
+/// Jak `asset_meta`, ale błąd sieci = błąd (liczba miejsc po przecinku musi być pewna).
+async fn asset_meta_strict(st: &AppState, id: u64) -> R<(String, u32)> {
+    let m = asset_meta(st, id).await;
+    if extgroup::known_asset(id).is_none() && !st.assets.lock().unwrap().contains_key(&id) {
+        return Err("Nie udało się pobrać danych tokenu (liczby miejsc po przecinku) – spróbuj ponownie".into());
+    }
+    Ok(m)
 }
 
 #[tauri::command]
@@ -1566,7 +1629,7 @@ async fn swap_confirm(app: tauri::AppHandle, st: State<'_, AppState>, draft_id: 
 // =====================================================================
 
 fn wc_meta() -> Value {
-    json!({"name": "Bastion", "description": "Kwantoodporny portfel Algorand (Falcon-1024)", "url": "https://github.com/z0z6/bastion", "icons": []})
+    json!({"name": "Bastion", "description": "Portfel Algorand (Falcon-1024), Stellar, XRP Ledger i Hedera", "url": "https://github.com/z0z6/bastion", "icons": []})
 }
 
 #[tauri::command]
@@ -1588,9 +1651,13 @@ fn wc_poll(st: State<AppState>) -> R<Value> {
 }
 
 #[tauri::command]
-fn wc_approve(st: State<AppState>, id: String, account_ids: Vec<String>) -> R<()> {
+async fn wc_approve(st: State<'_, AppState>, id: String, account_ids: Vec<String>) -> R<()> {
     touch(&st)?;
-    let accs: Vec<String> = account_ids.iter().map(|i| find_view(&st, i).map(|v| v.address)).collect::<R<_>>()?;
+    let mut accs = vec![];
+    for i in &account_ids {
+        let v = find_view(&st, i)?;
+        accs.push(multichain::caip10(&st, &v).await?);
+    }
     if accs.is_empty() {
         return Err("Wybierz co najmniej jedno konto".into());
     }
@@ -1611,6 +1678,7 @@ fn wc_disconnect(st: State<AppState>, topic: String) -> R<()> {
 
 #[tauri::command]
 fn wc_decline(st: State<AppState>, id: String) -> R<()> {
+    st.wcx.lock().unwrap().remove(&id);
     st.wc.answer(&id, Err("User rejected.".into()));
     Ok(())
 }
@@ -1682,6 +1750,12 @@ async fn wc_plan(st: &AppState, req: &wc::Request) -> R<WcPlan> {
 async fn wc_review(st: State<'_, AppState>, id: String) -> R<Value> {
     touch(&st)?;
     let req = st.wc.get_request(&id).ok_or("Żądanie wygasło")?;
+    if req.chain != wc::CHAIN {
+        return match multichain::wc_review_chain(&st, &id, &req).await {
+            Ok(v) => Ok(v),
+            Err(e) => Ok(json!({"id": id, "peer": req.peer_name, "url": req.peer_url, "chain": req.chain, "error": e})),
+        };
+    }
     let plan = match wc_plan(&st, &req).await {
         Ok(p) => p,
         Err(e) => return Ok(json!({"id": id, "peer": req.peer_name, "url": req.peer_url, "error": e})),
@@ -1725,6 +1799,9 @@ async fn wc_review(st: State<'_, AppState>, id: String) -> R<Value> {
 async fn wc_sign(app: tauri::AppHandle, st: State<'_, AppState>, id: String, password: String) -> R<()> {
     touch(&st)?;
     let req = st.wc.get_request(&id).ok_or("Żądanie wygasło")?;
+    if req.chain != wc::CHAIN {
+        return multichain::wc_sign_chain(&app, &st, &id, &req, password).await;
+    }
     let plan = wc_plan(&st, &req).await?;
     let views = st.inner.lock().unwrap().accounts.clone().unwrap_or_default();
     let mine: Vec<[u8; 32]> = views.iter().filter_map(|v| address::decode(&v.address).ok()).collect();
@@ -1787,6 +1864,10 @@ pub fn run() {
                 assets: Mutex::new(HashMap::new()),
                 quotes: Mutex::new(HashMap::new()),
                 swaps: Mutex::new(HashMap::new()),
+                cdrafts: Mutex::new(HashMap::new()),
+                hids: Mutex::new(HashMap::new()),
+                htok: Mutex::new(HashMap::new()),
+                wcx: Mutex::new(HashMap::new()),
             });
             Ok(())
         })
@@ -1797,7 +1878,11 @@ pub fn run() {
             set_settings, security_report, app_info, import_preview,
             quick_status, quick_set_pin, quick_remove_pin, quick_set_bio, quick_remove_bio, unlock_pin, unlock_bio,
             asset_info, swap_quote, swap_prepare, swap_confirm,
-            wc_pair, wc_poll, wc_approve, wc_reject, wc_review, wc_sign, wc_decline, wc_disconnect
+            wc_pair, wc_poll, wc_approve, wc_reject, wc_review, wc_sign, wc_decline, wc_disconnect,
+            multichain::chain_add, multichain::chain_import_preview, multichain::chain_info, multichain::chain_history,
+            multichain::chain_prepare_send, multichain::chain_prepare_trust, multichain::chain_prepare_rotate,
+            multichain::chain_confirm, multichain::tokens_list, multichain::token_lookup, multichain::token_add,
+            multichain::token_remove, multichain::qr_svg, multichain::chain_validate
         ])
         .run(tauri::generate_context!())
         .expect("error while running Bastion");
@@ -1883,7 +1968,7 @@ mod go_sdk_xcheck {
         let s = wallet::falcon_from_entropy(ent.as_slice(), "").unwrap();
         let a = address::encode(&s.lsig.address);
         AccountRec { id: "x".into(), label: "".into(), address: a.clone(), kind: "falcon".into(), ed_seed: None,
-            falcon_entropy: Some(wallet::Hex(ent)), falcon_pass: None, falcon_address: Some(a), pq_entropy: None, pq_address: None, pq_pk: None, created: 0 }
+            falcon_entropy: Some(wallet::Hex(ent)), falcon_pass: None, falcon_address: Some(a), pq_entropy: None, pq_address: None, pq_pk: None, created: 0, ..Default::default() }
     }
     const RCV: &str = "U4VQCVV4N47N6UUTYTODGC53XHTEITF32VE6M7W3PXP5U2RQ37YSTHGLZY";
 

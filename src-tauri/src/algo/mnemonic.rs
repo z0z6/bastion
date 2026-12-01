@@ -11,11 +11,11 @@ use unicode_normalization::UnicodeNormalization;
 use zeroize::Zeroize;
 
 static WORDS_TXT: &str = include_str!("../bip39_english.txt");
-fn words() -> &'static Vec<&'static str> {
+pub(crate) fn words() -> &'static Vec<&'static str> {
     static W: OnceLock<Vec<&'static str>> = OnceLock::new();
     W.get_or_init(|| WORDS_TXT.lines().filter(|l| !l.is_empty()).collect())
 }
-fn index_of(w: &str) -> Option<usize> {
+pub(crate) fn index_of(w: &str) -> Option<usize> {
     words().binary_search(&w).ok()
 }
 

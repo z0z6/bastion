@@ -28,6 +28,15 @@ pub struct NodeSettings {
     /// klucz API routera swapów Haystack (pusty = darmowy klucz publiczny)
     #[serde(default)]
     pub swap_api_key: String,
+    /// własny serwer Horizon (Stellar) – puste = domyślne publiczne
+    #[serde(default)]
+    pub horizon_url: String,
+    /// własny węzeł rippled JSON-RPC (XRPL)
+    #[serde(default)]
+    pub xrpl_url: String,
+    /// własny Mirror Node (Hedera)
+    #[serde(default)]
+    pub hedera_mirror_url: String,
 }
 
 pub fn validate_url(u: &str) -> Result<(), String> {
@@ -211,6 +220,59 @@ impl Net {
             }
         }
         Err(last)
+    }
+}
+
+impl Net {
+    /// Surowe zapytanie HTTP do węzła innej sieci (Horizon, rippled, Mirror Node, gRPC-web).
+    /// Wyłącznie HTTPS (HTTP tylko dla adresów w sieci lokalnej – walidowane w ustawieniach).
+    pub async fn http(&self, method: &str, url: &str, headers: &[(&str, &str)], body: Option<Vec<u8>>) -> Result<(u16, Vec<u8>), String> {
+        let (s, b, _) = self.http_full(method, url, headers, body).await?;
+        Ok((s, b))
+    }
+
+    /// Jak `http`, ale zwraca też nagłówki (potrzebne dla gRPC-web: grpc-status).
+    pub async fn http_full(&self, method: &str, url: &str, headers: &[(&str, &str)], body: Option<Vec<u8>>) -> Result<(u16, Vec<u8>, Vec<(String, String)>), String> {
+        if !(url.starts_with("https://") || (url.starts_with("http://") && validate_url(url).is_ok())) {
+            return Err("Tylko HTTPS".into());
+        }
+        let mut rq = match method {
+            "POST" => self.client.post(url),
+            _ => self.client.get(url),
+        };
+        for (k, v) in headers {
+            rq = rq.header(*k, *v);
+        }
+        if let Some(b) = body {
+            rq = rq.body(b);
+        }
+        let r = rq.send().await.map_err(describe_any)?;
+        let st = r.status().as_u16();
+        let hdr: Vec<(String, String)> = r
+            .headers()
+            .iter()
+            .filter(|(k, _)| k.as_str().starts_with("grpc-"))
+            .map(|(k, v)| (k.as_str().to_string(), v.to_str().unwrap_or("").to_string()))
+            .collect();
+        if r.content_length().unwrap_or(0) > 8 * 1024 * 1024 {
+            return Err("Zbyt duża odpowiedź węzła".into());
+        }
+        let b = r.bytes().await.map_err(describe_any)?;
+        if b.len() > 8 * 1024 * 1024 {
+            return Err("Zbyt duża odpowiedź węzła".into());
+        }
+        Ok((st, b.to_vec(), hdr))
+    }
+}
+
+fn describe_any(e: reqwest::Error) -> String {
+    if e.is_timeout() {
+        "Węzeł sieci nie odpowiada (przekroczony czas)".into()
+    } else if e.is_connect() {
+        "Brak połączenia z węzłem sieci – sprawdź internet".into()
+    } else {
+        let s = e.without_url().to_string();
+        format!("Błąd sieci: {}", s.chars().take(120).collect::<String>())
     }
 }
 

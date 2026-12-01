@@ -11,6 +11,7 @@ pub const MAINNET_GENESIS_ID: &str = "mainnet-v1.0";
 pub const MAINNET_GENESIS_HASH_B64: &str = "wGHE2Pwdvd7S12BL5FaOP20EGYesN73ktiC1qzkkit8=";
 /// USDC (Circle) na Algorand MainNet.
 pub const USDC_ASSET_ID: u64 = 31566704;
+#[allow(dead_code)]
 pub const DECIMALS: u32 = 6;
 
 pub fn sha512_256(parts: &[&[u8]]) -> [u8; 32] {
@@ -23,6 +24,7 @@ pub fn sha512_256(parts: &[&[u8]]) -> [u8; 32] {
 }
 
 /// "12.345" -> 12_345_000 (6 miejsc). Bez liczb zmiennoprzecinkowych.
+#[allow(dead_code)]
 pub fn parse_amount(s: &str) -> Result<u64, String> {
     let s = s.trim().replace(',', ".").replace(' ', "");
     if s.is_empty() {

@@ -71,7 +71,7 @@ pub struct Payload {
     pub quick_key: Option<Hex>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Default)]
 pub struct AccountRec {
     pub id: String,
     pub label: String,
@@ -98,6 +98,28 @@ pub struct AccountRec {
     pub pq_pk: Option<String>,
     #[serde(default)]
     pub created: u64,
+    // ---- konta innych sieci (Stellar / XRPL / Hedera) ----
+    /// "xlm" | "xrp" | "hbar"; brak = Algorand
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chain: Option<String>,
+    /// "bip39" | "xlm-seed" | "xrp-family" | "hbar-key"
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret_kind: Option<String>,
+    /// entropia BIP-39 albo surowy klucz/ziarno
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret: Option<Hex>,
+    /// hasło BIP-39 (25. słowo), jeśli użyte
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pass: Option<Hex>,
+    /// algorytm klucza głównego: "ed" | "secp"
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alg: Option<String>,
+    /// klucz publiczny adresu (hex)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pub_main: Option<String>,
+    /// klucz publiczny osobnego klucza podpisu (rotacja; hex)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pub_rot: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -111,6 +133,18 @@ pub struct AccountView {
     pub pq_address: Option<String>,
     #[serde(default)]
     pub pq_pk: Option<String>,
+    #[serde(default = "algo_chain")]
+    pub chain: String,
+    #[serde(default)]
+    pub pub_main: Option<String>,
+    #[serde(default)]
+    pub pub_rot: Option<String>,
+    #[serde(default)]
+    pub alg: Option<String>,
+}
+
+fn algo_chain() -> String {
+    "algo".into()
 }
 
 impl AccountRec {
@@ -123,6 +157,10 @@ impl AccountRec {
             falcon_address: self.falcon_address.clone(),
             pq_address: self.pq_address.clone(),
             pq_pk: self.pq_pk.clone(),
+            chain: self.chain.clone().unwrap_or_else(algo_chain),
+            pub_main: self.pub_main.clone(),
+            pub_rot: self.pub_rot.clone(),
+            alg: self.alg.clone(),
         }
     }
 }
@@ -189,6 +227,7 @@ pub fn new_pq_account(label: &str) -> Result<(AccountRec, Vec<&'static str>), St
             pq_address: Some(addr),
             pq_pk: Some(hexs(&k.kp.public)),
             created: now(),
+            ..Default::default()
         },
         words,
     ))
@@ -242,6 +281,7 @@ pub fn new_falcon_account(label: &str) -> Result<(AccountRec, Vec<&'static str>)
             pq_address: None,
             pq_pk: None,
             created: now(),
+            ..Default::default()
         },
         words,
     ))

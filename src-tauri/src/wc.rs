@@ -5,7 +5,12 @@
 //! * szyfrowanie wiadomości: ChaCha20-Poly1305, koperta typu 0
 //!   (0x00 || nonce12 || szyfrogram) w base64,
 //! * klucz sesji: X25519 + HKDF-SHA256, temat = SHA-256(klucz sesji),
-//! * metoda Algorand: `algo_signTxn` (ARC-25), łańcuch algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73k.
+//! * przestrzenie nazw i metody (tylko MainNet):
+//!   - algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73k – `algo_signTxn` (ARC-25),
+//!   - stellar:pubnet – `stellar_signXDR`, `stellar_signAndSubmitXDR`, `stellar_signMessage`,
+//!   - xrpl:0 – `xrpl_signTransaction`,
+//!   - hedera:mainnet – `hedera_signTransaction`, `hedera_signAndExecuteTransaction`,
+//!     `hedera_executeTransaction`, `hedera_signMessage`, `hedera_getNodeAddresses`.
 //! TLS relaya używa tej samej konfiguracji co węzeł (X25519MLKEM768, wbudowane CA).
 //! Klucze sesji pozwalają tylko rozmawiać z dAppem – każdy podpis i tak wymaga hasła.
 
@@ -25,6 +30,33 @@ use tokio::sync::mpsc;
 
 pub const RELAY: &str = "wss://relay.walletconnect.org";
 pub const CHAIN: &str = "algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73k";
+
+/// (przestrzeń nazw, łańcuch MainNet, obsługiwane metody, zdarzenia)
+pub const NAMESPACES: &[(&str, &str, &[&str], &[&str])] = &[
+    ("algorand", CHAIN, &["algo_signTxn"], &[]),
+    ("stellar", "stellar:pubnet", &["stellar_signXDR", "stellar_signAndSubmitXDR", "stellar_signMessage"], &["accountsChanged", "chainChanged"]),
+    ("xrpl", "xrpl:0", &["xrpl_signTransaction"], &[]),
+    (
+        "hedera",
+        "hedera:mainnet",
+        &["hedera_signTransaction", "hedera_signAndExecuteTransaction", "hedera_executeTransaction", "hedera_signMessage", "hedera_getNodeAddresses"],
+        &["chainChanged", "accountsChanged"],
+    ),
+];
+
+fn ns_of(name: &str) -> Option<&'static (&'static str, &'static str, &'static [&'static str], &'static [&'static str])> {
+    NAMESPACES.iter().find(|n| n.0 == name)
+}
+
+/// Prośba dAppa o jedną przestrzeń nazw (po zawężeniu do tego, co obsługujemy).
+#[derive(Clone, Serialize, serde::Deserialize, Debug)]
+pub struct NsReq {
+    pub ns: String,
+    pub chain: String,
+    pub methods: Vec<String>,
+    pub events: Vec<String>,
+    pub required: bool,
+}
 const FIVE_MIN: u64 = 300;
 const ONE_DAY: u64 = 86400;
 const SEVEN_DAYS: u64 = 7 * 86400;
@@ -134,8 +166,11 @@ pub struct Session {
     pub pairing_topic: String,
     pub peer_name: String,
     pub peer_url: String,
+    /// konta: CAIP-10 (np. stellar:pubnet:G…); starsze sesje – sam adres Algorand
     pub accounts: Vec<String>,
     pub expiry: u64,
+    #[serde(default)]
+    pub namespaces: Vec<NsReq>,
 }
 
 #[derive(Clone, Serialize)]
@@ -151,7 +186,9 @@ pub struct Proposal {
     pub description: String,
     pub methods: Vec<String>,
     pub events: Vec<String>,
-    /// dApp wymaga sieci innej niż MainNet albo nie obsługuje Algorand
+    /// przestrzenie nazw obsługiwane przez Bastion, o które prosi dApp
+    pub namespaces: Vec<NsReq>,
+    /// dApp wymaga sieci, której Bastion nie obsługuje (albo innej niż MainNet)
     pub unsupported: Option<String>,
     pub received: u64,
 }
@@ -165,6 +202,8 @@ pub struct Request {
     pub peer_name: String,
     pub peer_url: String,
     pub method: String,
+    /// łańcuch CAIP-2 żądania
+    pub chain: String,
     #[serde(skip)]
     pub params: Value,
     pub received: u64,
@@ -426,8 +465,19 @@ impl Wc {
                 };
                 let r = &v["params"]["request"];
                 let rm = r["method"].as_str().unwrap_or("").to_string();
-                if rm != "algo_signTxn" || v["params"]["chainId"].as_str().map(|c| c != CHAIN).unwrap_or(false) {
+                let chain = v["params"]["chainId"].as_str().unwrap_or(if rm == "algo_signTxn" { CHAIN } else { "" }).to_string();
+                let allowed = NAMESPACES.iter().any(|(_, c, ms, _)| *c == chain && ms.contains(&rm.as_str()));
+                let in_session = {
+                    let s = self.st.lock().unwrap();
+                    s.sessions.get(topic).map(|x| x.namespaces.is_empty() && chain == CHAIN || x.namespaces.iter().any(|n| n.chain == chain)).unwrap_or(false)
+                };
+                if !allowed || !in_session {
                     self.respond_error(topic, &sym, id, 5101, "Nieobsługiwana metoda lub sieć", 1109);
+                    return;
+                }
+                if rm == "hedera_getNodeAddresses" {
+                    let nodes: Vec<String> = crate::chains::hbar::NODES.iter().map(|(_, n)| format!("0.0.{n}")).collect();
+                    self.publish(topic, &sym, &json!({"id": id, "jsonrpc": "2.0", "result": {"nodes": nodes}}), FIVE_MIN * 3, 1109);
                     return;
                 }
                 let mut s = self.st.lock().unwrap();
@@ -441,6 +491,7 @@ impl Wc {
                     peer_name: name,
                     peer_url: url,
                     method: rm,
+                    chain,
                     params: r["params"].clone(),
                     received: now(),
                 });
@@ -475,43 +526,63 @@ impl Wc {
     fn on_proposal(&self, pairing_topic: &str, rpc_id: Value, p: &Value) {
         let meta = &p["proposer"]["metadata"];
         let Ok(proposer_pub) = key_of(p["proposer"]["publicKey"].as_str().unwrap_or("")) else { return };
-        let mut methods: Vec<String> = vec![];
-        let mut events: Vec<String> = vec![];
         let mut unsupported = None;
-        let mut has_algo = false;
+        let mut reqs: Vec<NsReq> = vec![];
         for (kind, ns) in [("required", &p["requiredNamespaces"]), ("optional", &p["optionalNamespaces"])] {
-            if let Some(o) = ns.as_object() {
-                for (key, n) in o {
-                    let chains: Vec<String> = n["chains"].as_array().map(|a| a.iter().filter_map(|c| c.as_str().map(|s| s.to_string())).collect()).unwrap_or_default();
-                    let is_algo = key == "algorand" || key.starts_with("algorand:");
-                    if is_algo {
-                        has_algo = true;
-                        let ch: Vec<String> = if key.starts_with("algorand:") { vec![key.clone()] } else { chains.clone() };
-                        if kind == "required" && ch.iter().any(|c| c != CHAIN) {
-                            unsupported = Some("dApp wymaga innej sieci niż Algorand MainNet".to_string());
-                        }
-                        for m in n["methods"].as_array().into_iter().flatten().filter_map(|m| m.as_str()) {
-                            if !methods.contains(&m.to_string()) {
-                                methods.push(m.to_string());
-                            }
-                        }
-                        for e in n["events"].as_array().into_iter().flatten().filter_map(|m| m.as_str()) {
-                            if !events.contains(&e.to_string()) {
-                                events.push(e.to_string());
-                            }
-                        }
-                    } else if kind == "required" {
-                        unsupported = Some(format!("dApp wymaga sieci „{key}”, której Bastion nie obsługuje"));
+            let Some(o) = ns.as_object() else { continue };
+            for (key, n) in o {
+                let (name, mut chains) = match key.split_once(':') {
+                    Some((a, _)) => (a.to_string(), vec![key.clone()]),
+                    None => (key.clone(), vec![]),
+                };
+                if chains.is_empty() {
+                    chains = n["chains"].as_array().map(|a| a.iter().filter_map(|c| c.as_str().map(|s| s.to_string())).collect()).unwrap_or_default();
+                }
+                let Some((nsn, main, ms, evs)) = ns_of(&name) else {
+                    if kind == "required" {
+                        unsupported = Some(format!("dApp wymaga sieci „{name}”, której Bastion nie obsługuje"));
                     }
+                    continue;
+                };
+                if kind == "required" && chains.iter().any(|c| c != main) {
+                    unsupported = Some(format!("dApp wymaga sieci innej niż {main} (MainNet)"));
+                }
+                if !chains.is_empty() && !chains.iter().any(|c| c == main) {
+                    continue; // prosi tylko o testnet itp.
+                }
+                let mut methods: Vec<String> = n["methods"].as_array().into_iter().flatten().filter_map(|m| m.as_str()).filter(|m| ms.contains(m)).map(|m| m.to_string()).collect();
+                if kind == "required" {
+                    if let Some(bad) = n["methods"].as_array().into_iter().flatten().filter_map(|m| m.as_str()).find(|m| !ms.contains(m)) {
+                        unsupported = Some(format!("dApp wymaga metody „{bad}”, której Bastion nie obsługuje"));
+                    }
+                }
+                if methods.is_empty() {
+                    methods = ms.iter().map(|m| m.to_string()).collect();
+                }
+                let events: Vec<String> = n["events"].as_array().into_iter().flatten().filter_map(|m| m.as_str()).filter(|e| evs.contains(e)).map(|m| m.to_string()).collect();
+                match reqs.iter_mut().find(|r| r.ns == *nsn) {
+                    Some(r) => {
+                        r.required |= kind == "required";
+                        for m in methods {
+                            if !r.methods.contains(&m) {
+                                r.methods.push(m);
+                            }
+                        }
+                        for e in events {
+                            if !r.events.contains(&e) {
+                                r.events.push(e);
+                            }
+                        }
+                    }
+                    None => reqs.push(NsReq { ns: nsn.to_string(), chain: main.to_string(), methods, events, required: kind == "required" }),
                 }
             }
         }
-        if !has_algo {
-            unsupported = Some("dApp nie prosi o konto Algorand".into());
+        if reqs.is_empty() && unsupported.is_none() {
+            unsupported = Some("dApp nie prosi o konto w sieci obsługiwanej przez Bastion".into());
         }
-        if !methods.iter().any(|m| m == "algo_signTxn") {
-            methods.push("algo_signTxn".into());
-        }
+        let methods: Vec<String> = reqs.iter().flat_map(|r| r.methods.clone()).collect();
+        let events: Vec<String> = reqs.iter().flat_map(|r| r.events.clone()).collect();
         let mut s = self.st.lock().unwrap();
         if s.proposals.iter().any(|x| x.rpc_id == rpc_id) {
             return;
@@ -526,6 +597,7 @@ impl Wc {
             description: meta["description"].as_str().unwrap_or("").chars().take(200).collect(),
             methods,
             events,
+            namespaces: reqs,
             unsupported,
             received: now(),
         });
@@ -606,6 +678,23 @@ impl Wc {
         if let Some(u) = &p.unsupported {
             return Err(u.clone());
         }
+        // przestrzenie nazw z co najmniej jednym udostępnionym kontem
+        let mut nss: Vec<NsReq> = vec![];
+        let mut ns_json = serde_json::Map::new();
+        for r in &p.namespaces {
+            let accs: Vec<String> = accounts.iter().filter(|a| a.starts_with(&format!("{}:", r.chain))).cloned().collect();
+            if accs.is_empty() {
+                if r.required {
+                    return Err(format!("dApp wymaga konta w sieci {}", r.chain));
+                }
+                continue;
+            }
+            ns_json.insert(r.ns.clone(), json!({"chains": [r.chain], "accounts": accs, "methods": r.methods, "events": r.events}));
+            nss.push(r.clone());
+        }
+        if nss.is_empty() {
+            return Err("Wybierz konto w sieci, o którą prosi dApp".into());
+        }
         let psym = self.sym_for(&p.pairing_topic).ok_or("Parowanie wygasło")?;
         let mut sk = [0u8; 32];
         random_bytes(&mut sk);
@@ -614,7 +703,6 @@ impl Wc {
         zeroize::Zeroize::zeroize(&mut sk);
         let topic = topic_of(&sym);
         let expiry = now() + SEVEN_DAYS;
-        let accs: Vec<String> = accounts.iter().map(|a| format!("{CHAIN}:{a}")).collect();
         let session = Session {
             topic: topic.clone(),
             sym_key: HEXLOWER.encode(&sym),
@@ -623,6 +711,7 @@ impl Wc {
             peer_url: p.url.clone(),
             accounts: accounts.to_vec(),
             expiry,
+            namespaces: nss,
         };
         {
             let mut s = self.st.lock().unwrap();
@@ -647,7 +736,7 @@ impl Wc {
             "id": self.next_id(), "jsonrpc": "2.0", "method": "wc_sessionSettle",
             "params": {
                 "relay": {"protocol": "irn"},
-                "namespaces": {"algorand": {"chains": [CHAIN], "accounts": accs, "methods": p.methods, "events": p.events}},
+                "namespaces": Value::Object(ns_json),
                 "controller": {"publicKey": HEXLOWER.encode(&pk), "metadata": meta},
                 "expiry": expiry,
                 "pairingTopic": p.pairing_topic,
@@ -709,8 +798,20 @@ impl Wc {
         self.save();
     }
 
+    /// Adresy Algorand udostępnione w sesji (bez prefiksu CAIP).
     pub fn session_accounts(&self, topic: &str) -> Vec<String> {
-        self.st.lock().unwrap().sessions.get(topic).map(|s| s.accounts.clone()).unwrap_or_default()
+        self.session_caip10(topic).iter().filter_map(|a| a.strip_prefix(&format!("{CHAIN}:")).map(|s| s.to_string())).collect()
+    }
+
+    /// Wszystkie konta sesji w zapisie CAIP-10 (starsze sesje miały same adresy Algorand).
+    pub fn session_caip10(&self, topic: &str) -> Vec<String> {
+        self.st
+            .lock()
+            .unwrap()
+            .sessions
+            .get(topic)
+            .map(|s| s.accounts.iter().map(|a| if a.contains(':') { a.clone() } else { format!("{CHAIN}:{a}") }).collect())
+            .unwrap_or_default()
     }
 }
 
@@ -790,7 +891,7 @@ pub mod tests {
         assert_eq!(props.len(), 1, "propozycja nie dotarła; status: {}", w.status());
         println!("propozycja od: {} ({})", props[0].name, props[0].url);
         assert!(props[0].unsupported.is_none());
-        let addr = "U4VQCVV4N47N6UUTYTODGC53XHTEITF32VE6M7W3PXP5U2RQ37YSTHGLZY".to_string();
+        let addr = format!("{CHAIN}:U4VQCVV4N47N6UUTYTODGC53XHTEITF32VE6M7W3PXP5U2RQ37YSTHGLZY");
         w.approve(&props[0].id, &[addr], &json!({"name":"Bastion","description":"t","url":"https://x","icons":[]})).unwrap();
         let mut reqs = vec![];
         for _ in 0..150 {
@@ -804,6 +905,64 @@ pub mod tests {
         w.answer(&reqs[0].id, Ok(json!(["U0lHTkVE"])));
         tokio::time::sleep(Duration::from_secs(3)).await;
         assert_eq!(w.sessions().len(), 1);
+        let topic = w.sessions()[0].topic.clone();
+        w.disconnect(&topic);
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+
+    /// Jak wyżej, ale dApp prosi o Stellar + XRPL + Hedera (+ EVM, którego nie obsługujemy).
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn e2e_mock_relay_multi() {
+        let uri_file = std::env::temp_dir().join("bastion_wc_uri_multi.txt");
+        let mut uri = String::new();
+        for _ in 0..100 {
+            if let Ok(u) = std::fs::read_to_string(&uri_file) {
+                uri = u;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        let dir = std::env::temp_dir().join(format!("bastion-wc-e2e-m-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let w = Wc::new(&dir);
+        w.set_project("0123456789abcdef0123456789abcdef");
+        w.pair(uri.trim()).unwrap();
+        let mut props = vec![];
+        for _ in 0..100 {
+            props = w.proposals();
+            if !props.is_empty() { break; }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        assert_eq!(props.len(), 1);
+        let p = &props[0];
+        assert!(p.unsupported.is_none(), "{:?}", p.unsupported);
+        let mut names: Vec<&str> = p.namespaces.iter().map(|n| n.ns.as_str()).collect();
+        names.sort();
+        assert_eq!(names, vec!["hedera", "stellar", "xrpl"]);
+        let accs = vec![
+            "stellar:pubnet:GDRXE2BQUC3AZNPVFSCEZ76NJ3WWL25FYFK6RGZGIEKWE4SOOHSUJUJ6".to_string(),
+            "xrpl:0:rGm7WCVp9gb4jZHWTEtGUr4dd74z2XuWhE".to_string(),
+            "hedera:mainnet:0.0.4242424".to_string(),
+        ];
+        w.approve(&p.id, &accs, &json!({"name":"Bastion","description":"t","url":"https://x","icons":[]})).unwrap();
+        let mut seen = vec![];
+        for _ in 0..200 {
+            for r in w.requests() {
+                if seen.contains(&r.id) { continue; }
+                seen.push(r.id.clone());
+                println!("żądanie {} {} {}", r.chain, r.method, r.params);
+                match r.method.as_str() {
+                    "stellar_signXDR" => { assert_eq!(r.chain, "stellar:pubnet"); w.answer(&r.id, Ok(json!({"signedXDR": "U0lHTkVE", "signerAddress": accs[0]}))); }
+                    "xrpl_signTransaction" => { assert_eq!(r.chain, "xrpl:0"); w.answer(&r.id, Ok(json!({"tx_json": {"hash": "AB"}}))); }
+                    m => panic!("nieoczekiwane żądanie {m}"),
+                }
+            }
+            if seen.len() >= 2 { break; }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+        assert_eq!(seen.len(), 2, "nie dotarły oba żądania");
+        tokio::time::sleep(Duration::from_secs(4)).await;
         let topic = w.sessions()[0].topic.clone();
         w.disconnect(&topic);
         tokio::time::sleep(Duration::from_secs(1)).await;

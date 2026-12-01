@@ -238,7 +238,7 @@ mod tests {
     fn pin_flow() {
         let dir = std::env::temp_dir().join(format!("bastion-quick-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let views = vec![AccountView { id: "1".into(), label: "A".into(), address: "X".into(), kind: "pq".into(), falcon_address: None, pq_address: None, pq_pk: None }];
+        let views = vec![AccountView { id: "1".into(), label: "A".into(), address: "X".into(), kind: "pq".into(), falcon_address: None, pq_address: None, pq_pk: None, chain: "algo".into(), pub_main: None, pub_rot: None, alg: None }];
         assert!(check_pin("123456").is_err());
         assert!(check_pin("000000").is_err());
         enable_pin(&dir, &[7u8; 32], "480913", &FakeDk, &views).unwrap();
