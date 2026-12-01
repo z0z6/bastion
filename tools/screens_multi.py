@@ -21,7 +21,7 @@ async def main():
         b = await pw.chromium.launch()
         p, e = await page_with(b); errs += e
         await p.screenshot(path=OUT/'m01-algo-home.png', full_page=True)
-        for n, f in [('XLM', 'm02-xlm-home'), ('XRP', 'm03-xrp-home'), ('HBAR', 'm04-hbar-home')]:
+        for n, f in [('XDC', 'm16-xdc-home'), ('XLM', 'm02-xlm-home'), ('XRP', 'm03-xrp-home'), ('HBAR', 'm04-hbar-home')]:
             await p.click(f'.netbar >> text={n}'); await p.wait_for_timeout(300); await p.screenshot(path=OUT/(f + '.png'), full_page=True)
         await p.click('.hero >> text=Wyślij'); await p.wait_for_timeout(200)
         await p.fill('input.mono', '0.0.800'); await p.fill('input[inputmode=decimal]', '25'); await p.wait_for_timeout(300)
@@ -49,6 +49,14 @@ async def main():
         await p.click('.nav >> text=dAppy'); await p.wait_for_timeout(400); await p.screenshot(path=OUT/'m14-dapps.png')
         p, e = await page_with(b); errs += e
         await p.click('.nav >> text=Ustawienia'); await p.wait_for_timeout(400); await p.screenshot(path=OUT/'m15-settings.png', full_page=True)
+        p, e = await page_with(b); errs += e
+        await p.click('.netbar >> text=XDC'); await p.wait_for_timeout(200); await p.click('.nav >> text=Ochrona'); await p.wait_for_timeout(400)
+        await p.screenshot(path=OUT/'m17-xdc-security.png', full_page=True)
+        p, e = await page_with(b); errs += e
+        await p.click('.netbar >> text=XDC'); await p.wait_for_timeout(300); await p.click('.hero >> text=Odbierz'); await p.wait_for_timeout(300)
+        await p.screenshot(path=OUT/'m18-xdc-receive.png', full_page=True)
+        p, e = await page_with(b, 'window.__MOCK_REQ__=3;'); errs += e
+        await p.wait_for_timeout(2600); await p.screenshot(path=OUT/'m19-wc-request-xdc.png', full_page=True)
         await b.close()
     print('errors:', errs)
 asyncio.run(main())

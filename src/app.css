@@ -225,8 +225,10 @@ body.net-hbar{--orange-500:#0E9B5C;--orange-600:#0A7F4B;--orange-100:#CDEEDD;--o
 
 .netbar{display:flex;gap:6px;margin:0 0 10px;overflow-x:auto;scrollbar-width:none}
 .netbar::-webkit-scrollbar{display:none}
-.netbar .nb{flex:1 0 auto;height:34px;border-radius:var(--r-pill);border:1px solid var(--gray-200);background:#fff;color:var(--ink-900);font:600 12px var(--font);display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 12px;cursor:pointer}
+.netbar .nb{flex:1 1 0;min-width:0;height:34px;border-radius:var(--r-pill);border:1px solid var(--gray-200);background:#fff;color:var(--ink-900);font:600 12px var(--font);display:inline-flex;align-items:center;justify-content:center;gap:5px;padding:0 6px;cursor:pointer}
 .netbar .nb i{width:8px;height:8px;border-radius:50%;background:var(--net);display:block}
 .netbar .nb.on{background:var(--ink-900);border-color:var(--ink-900);color:#fff}
 .row-item .ic.net-dot{background:var(--net);color:#fff}
 .acct-pill .dot{background:var(--orange-500)}
+body.net-xdc{--orange-500:#D3336B;--orange-600:#B5235A;--orange-100:#F9D6E2;--orange-50:#FDEFF4}
+.n-xdc{--net:#D3336B}

@@ -7,6 +7,7 @@
     { id: 'x1', label: 'Stellar', address: 'GDRXE2BQUC3AZNPVFSCEZ76NJ3WWL25FYFK6RGZGIEKWE4SOOHSUJUJ6', kind: 'xlm', chain: 'xlm', alg: 'ed' },
     { id: 'r1', label: 'XRP', address: 'rHsMGQEkVNJmpGWs8XUBoTBiAAbwxZN5v3', kind: 'xrp', chain: 'xrp', alg: 'secp' },
     { id: 'h1', label: 'Hedera', address: '0.0.302a300506032b6570032100…', kind: 'hbar', chain: 'hbar', alg: 'ed' },
+    { id: 'e1', label: 'XDC', address: 'xdc5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed', kind: 'xdc', chain: 'xdc', alg: 'xdc' },
   ];
   const T = (key, code, name, verified, held, balance, warn) => ({ key, code, name, decimals: 7, verified, held, custom: !verified, balance: held ? balance : null, warn: warn || null });
   const CI = {
@@ -15,6 +16,8 @@
         T('SHX-GDSTRSHXHGJ7ZIVRBXEYE5Q74XUVCUSEKEBR7UCHEUUEK72N7I7KJ6JH', 'SHX', 'Stronghold', true, false), T('AQUA-GBNZILSTVQZ4R7IKQDGHYGY2QXL5QOFJYQMXPKWRRM5PAV7Y4M67AQUA', 'AQUA', 'Aquarius', true, false)] },
     r1: { chain: 'xrp', exists: true, balance: '842.118', spendable: '840.718', reserve: '1.4', protection: { state: 'rotated', can_rotate: false },
       tokens: [T('524C555344000000000000000000000000000000.rMxCKbEDwqr76QuheSUMdEGf4B9xJ8m5De', 'RLUSD', 'Ripple USD', true, true, '1250'), T('USD.rGm7WCVp9gb4jZHWTEtGUr4dd74z2XuWhE', 'USDC', 'USD Coin (Circle)', true, false)] },
+    e1: { chain: 'xdc', exists: true, address: 'xdc5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed', receive: 'xdc5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed', evm: '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed', balance: '48 210.75', spendable: '48 210.75', nonce: 12, path: "m/44'/550'/0'/0/0 (XDC)", protection: { state: 'eoa', can_rotate: false, key_exposed: true },
+      tokens: [T('0xfA2958CB79b0491CC627c1557F441eF849Ca8eb1', 'USDC', 'USD Coin (Circle)', true, true, '1 820'), T('0x49d3f7543335cf38Fa10889CCFF10207e22110B5', 'FXD', 'Fathom Dollar', true, true, '300'), T('0x951857744785E80e2De051c32EE7b25f9c458C42', 'WXDC', 'Wrapped XDC', true, false), T('0x5D5f074837f5d4618B3916ba74De1Bf9662a3fEd', 'SRX', 'StorX', true, false)] },
     h1: { chain: 'hbar', exists: true, hedera_id: '0.0.4242424', receive: '0.0.4242424-pwxqs', evm: '0x00000000000000000000000000000000040bbaf8', balance: '15 230.5', spendable: '15 230.49', protection: { state: 'single', can_rotate: true },
       tokens: [T('0.0.834116', 'HBARX', 'Stader HBARX', true, true, '4 000'), T('0.0.456858', 'USDC', 'USD Coin (Circle)', true, true, '95.5'), T('0.0.731861', 'SAUCE', 'SaucerSwap', true, false)] },
   };
@@ -49,7 +52,9 @@
     wc_poll: () => ({ status: 'połączony', proposals: window.__MOCK_PROP__ ? [{ id: 'p1', name: window.__MOCK_PROP__ === 2 ? 'SaucerSwap' : 'Tinyman', url: window.__MOCK_PROP__ === 2 ? 'https://www.saucerswap.finance' : 'https://app.tinyman.org', description: window.__MOCK_PROP__ === 2 ? 'DEX na Hedera' : 'Zdecentralizowana giełda AMM na Algorand', methods: ['algo_signTxn'], events: [], unsupported: null, namespaces: window.__MOCK_PROP__ === 2 ? [{ ns: 'hedera', chain: 'hedera:mainnet', methods: [], events: [] }, { ns: 'stellar', chain: 'stellar:pubnet', methods: [], events: [] }] : [{ ns: 'algorand', chain: 'algorand:wGHE2Pwdvd7S12BL5FaOP20EGYesN73k', methods: [], events: [] }] }] : [],
       requests: window.__MOCK_REQ__ ? [{ id: 'r1', peer_name: 'Tinyman', peer_url: 'https://app.tinyman.org', method: 'algo_signTxn' }] : [],
       sessions: [{ topic: 't1', peer_name: 'Folks Finance', peer_url: 'https://app.folks.finance', accounts: [accts[0].address], expiry: 0 }, { topic: 't2', peer_name: 'SaucerSwap', peer_url: 'https://www.saucerswap.finance', accounts: ['hedera:mainnet:0.0.4242424', 'stellar:pubnet:' + accts[2].address], expiry: 0 }] }),
-    wc_review: () => window.__MOCK_REQ__ === 2 ? ({ id: 'r1', peer: 'SaucerSwap', url: 'https://www.saucerswap.finance', chain: 'hedera:mainnet', method: 'hedera_signAndExecuteTransaction', submit: true, count: 1, sign_count: 1, account: 'Hedera', signature: 'Ed25519 · klucz adresu',
+    wc_review: () => window.__MOCK_REQ__ === 3 ? ({ id: 'r1', peer: 'XSwap', url: 'https://app.xspswap.finance', chain: 'eip155:50', method: 'eth_sendTransaction', submit: true, count: 1, sign_count: 1, account: 'XDC', signature: 'secp256k1 · klucz adresu',
+      lines: [{ title: 'XDC Network (chainId 50)', detail: 'Sieć', sign: false, flags: [], info: true }, { title: 'Przyzwolenie USDC dla xdc3F1c…9a2B: BEZ LIMITU', detail: 'operacja 1', sign: true, flags: [], info: false }],
+      out: [], fees: 'maks. 0.0013 XDC', warnings: ['Nieograniczone przyzwolenie na USDC – kontrakt xdc3F1c…9a2B może w każdej chwili wydać całe saldo'], blockers: [], sim_failure: null }) : window.__MOCK_REQ__ === 2 ? ({ id: 'r1', peer: 'SaucerSwap', url: 'https://www.saucerswap.finance', chain: 'hedera:mainnet', method: 'hedera_signAndExecuteTransaction', submit: true, count: 1, sign_count: 1, account: 'Hedera', signature: 'Ed25519 · klucz adresu',
       lines: [{ title: 'Hedera MainNet', detail: 'Sieć', sign: false, flags: [], info: true }, { title: 'Wywołanie kontraktu 0.0.3949434, funkcja 0x5ae401dc', detail: 'operacja 1', sign: true, flags: [], info: false }, { title: '3000000', detail: 'Limit gazu', sign: false, flags: [], info: true }, { title: '250 HBAR', detail: 'Wysyłasz do kontraktu', sign: false, flags: [], info: true }],
       out: [['HBAR', '250']], fees: '2 HBAR (maks.)', warnings: ['Kontrakt może przenieść tokeny, na które wcześniej dałeś przyzwolenie'], blockers: [] }) : ({ id: 'r1', peer: 'Tinyman', url: 'https://app.tinyman.org', count: 2, sign_count: 2, falcon: true,
       lines: [{ index: 0, kind: 'axfer', title: 'Przelew 50 USDC', detail: 'U4VQCV…THGLZY → XSKED5…ZV2NBA', ours: true, sign: true, flags: [] },
@@ -63,7 +68,7 @@
       out: [['ALGO', '100']], fees: '0.006', warnings: [], blockers: [], sim_failure: null, fee_short: null }),
     import_preview: () => ({ kind: 'algorand25', ed: { address: accts[1].address, algo: '12.5', auth: null }, pq: { address: accts[0].address, algo: null } }),
     asset_info: ({ id }) => ({ id, name: 'GOLD', decimals: 6 }),
-    app_info: () => ({ version: '1.2.0' }),
+    app_info: () => ({ version: '1.3.0' }),
     chain_info: ({ id }) => CI[id],
     chain_history: ({ id }) => [
       { id: 'H1', dir: 'in', amount: id === 'h1' ? '500' : '120', asset: id === 'h1' ? 'HBAR' : id === 'r1' ? 'RLUSD' : 'USDC', peer: id === 'h1' ? '0.0.1234567' : accts[2].address, time: 1764500000, ok: true },

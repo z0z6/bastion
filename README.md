@@ -1,10 +1,15 @@
-# Bastion – kwantoodporny portfel ALGO, XLM, XRP i HBAR
+# Bastion – kwantoodporny portfel ALGO, XLM, XRP, HBAR i XDC
 
 Portfel **MainNet** dla Algorand (ALGO, USDC, FOLKS, xALGO…), **Stellar** (XLM, USDC, VELO, SHX, AQUA…),
-**XRP Ledger** (XRP, RLUSD, USDC) i **Hedera** (HBAR, USDC, HBARX, SAUCE…) na **Androida** (APK)
+**XRP Ledger** (XRP, RLUSD, USDC), **Hedera** (HBAR, USDC, HBARX, SAUCE…) i **XDC Network**
+(XDC, USDC, FXD, SRX, WXDC…) na **Androida** (APK)
 i **Linuksa** (AppImage, .deb). Konta Algorand są chronione podpisem post-kwantowym **Falcon-1024** –
 natywnie w protokole od v5.0.0 (sierpień 2026). Interfejs: motyw „Orange”, każda sieć ma własny kolor
-akcentu (ALGO – pomarańcz, XLM – fiolet, XRP – błękit, HBAR – zieleń).
+akcentu (ALGO – pomarańcz, XLM – fiolet, XRP – błękit, HBAR – zieleń, XDC – róż).
+
+**Nowe w 1.3:** XDC Network (EVM, chainId 50) – konta z frazą zgodną z XDCPay/Ledger (m/44'/550'), import
+z MetaMask (m/44'/60', wykrywany automatycznie), adresy `xdc…`/`0x…`, transakcje EIP-1559, tokeny XRC-20,
+WalletConnect `eip155:50` z symulacją transakcji i wykrywaniem nieograniczonych przyzwoleń.
 
 **Nowe w 1.2:** sieci Stellar, XRP Ledger i Hedera (osobna fraza na konto, zgodna z popularnymi portfelami
 danej sieci), oddzielanie klucza podpisu od adresu („gotowość do rotacji” na klucz postkwantowy), zaufane
@@ -54,12 +59,25 @@ bezpośrednio do węzłów konsensusu przez gRPC-web (te same bramki co w `@hier
 że istnieją w sieci; własne są zawsze oznaczone. Dla Algorand i Hedera aplikacja porównuje symbol
 z danymi na łańcuchu.
 
-**Kolejne etapy:** XDC (EVM), potem IOTA i Cardano. Uwaga: dAppy IOTA (Rebased) i Cardano (CIP-30) łączą
+### XDC Network (od 1.3)
+
+| | |
+|---|---|
+| Fraza | 24 słowa BIP-39, `m/44'/550'/0'/0/0` (XDCPay, XDC Web Wallet, Ledger – aplikacja XDC); import także ze ścieżki MetaMask `m/44'/60'/0'/0/0` lub klucza prywatnego |
+| Transakcje | EIP-1559 (typ 2), gdy blok ma `baseFeePerGas`, inaczej EIP-155; chainId 50 sprawdzany w każdym podpisie |
+| Rotacja klucza | **niemożliwa** – w EVM adres to skrót klucza publicznego; po pojawieniu się podpisów PQ środki trzeba przenieść na nowy adres |
+| dAppy (`eip155:50`) | `eth_sendTransaction`, `eth_signTransaction`, `personal_sign`, `eth_signTypedData_v4`, `wallet_switchEthereumChain` (tylko 0x32); symulacja `eth_call` przed podpisem, dekodowanie `transfer`/`approve`/`setApprovalForAll`, ostrzeżenie o nieograniczonych przyzwoleniach, blokada wdrożeń kontraktów, EIP-7702 i podpisów EIP-712 dla innych sieci |
+| Tokeny | USDC (Circle), WXDC, FXD (Fathom), SRX (StorX) + własne XRC-20; symbol i liczba miejsc porównywane z kontraktem |
+| Historia | wymaga darmowego klucza API Etherscan (XDCScan, `chainid=50`) – Ustawienia |
+
+**Kolejne etapy:** IOTA i Cardano. Uwaga: dAppy IOTA (Rebased) i Cardano (CIP-30) łączą
 się głównie przez rozszerzenia przeglądarki, a nie WalletConnect – tam połączenia z dAppami będą ograniczone.
 
 ## Zgodność i weryfikacja
 
-* **Stellar / XRPL / Hedera** (`tests/xcheck_js/chains.mjs`, 34 sprawdzenia): wyprowadzenie kluczy
+* **XDC** (`chains.mjs`): adresy z obu ścieżek, transakcje EIP-155 i EIP-1559 **bajt w bajt** z `ethers` 6,
+  `personal_sign` i EIP-712 (zagnieżdżone struktury, tablice, `int64`, `bytes4`) weryfikowane przez `ethers`.
+* **Stellar / XRPL / Hedera** (`tests/xcheck_js/chains.mjs`, łącznie z XDC 43 sprawdzenia): wyprowadzenie kluczy
   i adresów zgodne ze `stellar-hd-wallet`, `xrpl.Wallet.fromMnemonic`, `ripple-keypairs`,
   `@xrplf/secret-numbers` i `@hiero-ledger/sdk`; koperty XDR **bajt w bajt** z `@stellar/stellar-sdk`;
   kodek XRPL bajt w bajt z `ripple-binary-codec` (płatności IOU, ścieżki, AMM, oferty); transakcje Hedera
