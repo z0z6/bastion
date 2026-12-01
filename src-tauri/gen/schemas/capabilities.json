@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"Minimalne uprawnienia: wyłącznie komendy portfela. Brak dostępu WebView do plików, powłoki, sieci i wtyczek.","local":true,"windows":["main"],"permissions":[]}}
