@@ -45,6 +45,21 @@ pub fn permission(kind: &tauri::webview::PermissionKind) -> tauri::webview::Perm
     }
 }
 
+/// Bajty klatki z ciała wywołania IPC. Interfejs wysyła base64 (JSON string), bo na Androidzie
+/// IPC Tauri idzie przez postMessage – WebView nie udostępnia treści zapytań POST własnego
+/// protokołu – a Uint8Array zamieniłby się w tablicę liczb. Surowe bajty też są przyjmowane.
+pub fn frame_bytes(body: &tauri::ipc::InvokeBody) -> Result<std::borrow::Cow<'_, [u8]>, String> {
+    use std::borrow::Cow;
+    let bad = || "Nieprawidłowa klatka obrazu".to_string();
+    match body {
+        tauri::ipc::InvokeBody::Raw(px) => Ok(Cow::Borrowed(px)),
+        tauri::ipc::InvokeBody::Json(serde_json::Value::String(b64)) if b64.len() <= MAX_SIDE * MAX_SIDE / 3 * 4 + 4 => {
+            data_encoding::BASE64.decode(b64.as_bytes()).map(Cow::Owned).map_err(|_| bad())
+        }
+        _ => Err(bad()),
+    }
+}
+
 /// Dekoduje kod QR z klatki w skali szarości (1 bajt na piksel, wiersz po wierszu).
 pub fn decode_gray(w: usize, h: usize, px: &[u8]) -> Result<Option<String>, String> {
     if w < 32 || h < 32 || w > MAX_SIDE || h > MAX_SIDE || w.checked_mul(h) != Some(px.len()) {
@@ -431,5 +446,17 @@ mod tests {
         assert_eq!(decode_gray(side, side, &px).unwrap().as_deref(), Some(ALGO));
         assert!(decode_gray(side, side, &px[1..]).is_err());
         assert_eq!(decode_gray(64, 64, &[255u8; 64 * 64]).unwrap(), None);
+
+        // klatka tak, jak wysyła ją interfejs (base64 w JSON) – ścieżka Androida
+        use tauri::ipc::InvokeBody;
+        let b64 = InvokeBody::Json(serde_json::Value::String(data_encoding::BASE64.encode(&px)));
+        let got = frame_bytes(&b64).unwrap();
+        assert_eq!(decode_gray(side, side, &got).unwrap().as_deref(), Some(ALGO));
+        assert_eq!(&*frame_bytes(&InvokeBody::Raw(px.clone())).unwrap(), &px[..]);
+        // tablica liczb (domyślna serializacja Uint8Array na Androidzie) i śmieci – odrzucone
+        assert!(frame_bytes(&InvokeBody::Json(serde_json::json!([0, 255, 0]))).is_err());
+        assert!(frame_bytes(&InvokeBody::Json(serde_json::Value::String("@@@".into()))).is_err());
+        let huge = "A".repeat(MAX_SIDE * MAX_SIDE / 3 * 4 + 8);
+        assert!(frame_bytes(&InvokeBody::Json(serde_json::Value::String(huge))).is_err());
     }
 }

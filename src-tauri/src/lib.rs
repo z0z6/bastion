@@ -1948,11 +1948,9 @@ fn qr_frame(st: State<AppState>, request: tauri::ipc::Request<'_>) -> R<Option<S
     if !qr::camera_allowed() {
         return Err("Skanowanie wygasło – uruchom je ponownie".into());
     }
-    let tauri::ipc::InvokeBody::Raw(px) = request.body() else {
-        return Err("Nieprawidłowa klatka obrazu".into());
-    };
+    let px = qr::frame_bytes(request.body())?;
     let dim = |k: &str| request.headers().get(k).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<usize>().ok()).ok_or("Nieprawidłowa klatka obrazu".to_string());
-    qr::decode_gray(dim("x-w")?, dim("x-h")?, px)
+    qr::decode_gray(dim("x-w")?, dim("x-h")?, &px)
 }
 
 /// Rozpoznaje zeskanowaną treść: link WalletConnect (chain = null) albo adres sieci `chain`.

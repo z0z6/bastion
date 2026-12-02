@@ -246,7 +246,7 @@
   function scanQR(chain) {
     return new Promise((resolve) => {
       if (!T || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast('Aparat jest niedostępny w tym środowisku', true); return resolve(null); }
-      let stream = null, timer = null, done = false, busyFrame = false;
+      let stream = null, timer = null, done = false, busyFrame = false, frameErrs = 0;
       const video = h('video', { autoplay: true, playsinline: true, muted: true });
       const canvas = document.createElement('canvas');
       const hint = h('p', { class: 'lead c', text: chain ? 'Skieruj aparat na kod QR z adresem ' + NETS[chain].ticker : 'Skieruj aparat na kod QR WalletConnect z ekranu dAppa' });
@@ -275,7 +275,11 @@
           const rgba = cx.getImageData(0, 0, w, hh).data;
           const g = new Uint8Array(w * hh);
           for (let i = 0, j = 0; j < g.length; i += 4, j++) g[j] = (rgba[i] * 77 + rgba[i + 1] * 150 + rgba[i + 2] * 29) >> 8;
-          const text = await T.invoke('qr_frame', g, { headers: { 'x-w': String(w), 'x-h': String(hh) } });
+          // base64 zamiast surowych bajtów: na Androidzie IPC Tauri idzie przez postMessage (JSON),
+          // a Uint8Array zamieniałby się w tablicę liczb, której rdzeń nie przyjmie
+          let bin = '';
+          for (let i = 0; i < g.length; i += 0x8000) bin += String.fromCharCode.apply(null, g.subarray(i, i + 0x8000));
+          const text = await T.invoke('qr_frame', btoa(bin), { headers: { 'x-w': String(w), 'x-h': String(hh) } });
           if (text && !done) {
             try {
               const r = await call('qr_parse', { text, chain: chain || null });
@@ -285,6 +289,7 @@
         } catch (e) {
           const m = errMsg(e);
           if (m === 'LOCKED' || /wygasło/.test(m)) { closeSheet(); toast(m === 'LOCKED' ? 'Portfel został zablokowany' : m, true); }
+          else if (++frameErrs >= 5) { hint.className = 'lead c accent'; hint.textContent = 'Błąd skanera: ' + m; }
         }
         busyFrame = false;
       };
