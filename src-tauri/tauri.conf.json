@@ -10,23 +10,28 @@
     "withGlobalTauri": false,
     "windows": [
       {
-        "title": "Bastion – portfel ALGO/USDC",
+        "title": "Bastion",
         "width": 430,
         "height": 860,
         "minWidth": 360,
         "minHeight": 600,
-        "resizable": true
+        "resizable": true,
+        "create": false,
+        "label": "main"
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'; media-src 'none'",
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; worker-src 'none'; media-src mediastream:",
       "dangerousDisableAssetCspModification": false,
       "freezePrototype": true
     }
   },
   "bundle": {
     "active": true,
-    "targets": ["deb", "appimage"],
+    "targets": [
+      "deb",
+      "appimage"
+    ],
     "category": "Finance",
     "shortDescription": "Kwantoodporny portfel ALGO i USDC",
     "longDescription": "Bastion to portfel Algorand MainNet (ALGO, USDC) z kontami chronionymi podpisem post-kwantowym Falcon-1024 i sejfem szyfrowanym Argon2id + AES-256-GCM-SIV + XChaCha20-Poly1305.",

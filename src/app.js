@@ -86,6 +86,7 @@
     link: [['path', { d: 'M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71' }], ['path', { d: 'M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71' }]],
     finger: [['path', { d: 'M12 10a2 2 0 0 0-2 2c0 1.02-.1 2.51-.26 4' }], ['path', { d: 'M14 13.12c0 2.38 0 6.38-1 8.88' }], ['path', { d: 'M17.29 21.02c.12-.6.43-2.3.5-3.02' }], ['path', { d: 'M2 12a10 10 0 0 1 18-6' }], ['path', { d: 'M2 16h.01' }], ['path', { d: 'M21.8 16c.2-2 .131-5.354 0-6' }], ['path', { d: 'M5 19.5C5.5 18 6 15 6 12a6 6 0 0 1 .34-2' }], ['path', { d: 'M8.65 22c.21-.66.45-1.32.57-2' }], ['path', { d: 'M9 6.8a6 6 0 0 1 9 5.2v2' }]],
     del: [['path', { d: 'M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2Z' }], ['path', { d: 'm18 9-6 6M12 9l6 6' }]],
+    scan: [['path', { d: 'M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2' }], ['path', { d: 'M7 12h10' }]],
     atom: [['circle', { cx: 12, cy: 12, r: 1 }], ['path', { d: 'M20.2 20.2c2.04-2.03.02-7.36-4.5-11.9-4.54-4.52-9.87-6.54-11.9-4.5-2.04 2.03-.02 7.36 4.5 11.9 4.54 4.52 9.87 6.54 11.9 4.5Z' }], ['path', { d: 'M15.7 15.7c4.52-4.54 6.54-9.87 4.5-11.9-2.03-2.04-7.36-.02-11.9 4.5-4.52 4.54-6.54 9.87-4.5 11.9 2.03 2.04 7.36.02 11.9-4.5Z' }]],
   };
   function icon(name, cls = 'i') {
@@ -219,6 +220,7 @@
   }
   function closeSheet() {
     if (sheetEl) {
+      if (sheetEl._onClose) { const f = sheetEl._onClose; sheetEl._onClose = null; f(); }
       sheetEl.querySelectorAll('input,textarea').forEach((i) => (i.value = ''));
       sheetEl.remove();
       sheetEl = null;
@@ -236,6 +238,72 @@
       setTimeout(() => inp.focus(), 50);
     });
   }
+
+  // ---------- skaner QR ----------
+  /* Obraz z kamery widzi tylko ten arkusz; klatki (skala szarości) dekoduje rdzeń,
+     który też rozpoznaje i sprawdza treść. Rdzeń udostępnia kamerę WebView wyłącznie
+     przez chwilę po qr_arm. `chain` = sieć formularza wysyłki, null = link WalletConnect. */
+  function scanQR(chain) {
+    return new Promise((resolve) => {
+      if (!T || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast('Aparat jest niedostępny w tym środowisku', true); return resolve(null); }
+      let stream = null, timer = null, done = false, busyFrame = false;
+      const video = h('video', { autoplay: true, playsinline: true, muted: true });
+      const canvas = document.createElement('canvas');
+      const hint = h('p', { class: 'lead c', text: chain ? 'Skieruj aparat na kod QR z adresem ' + NETS[chain].ticker : 'Skieruj aparat na kod QR WalletConnect z ekranu dAppa' });
+      const stop = () => {
+        if (timer) clearInterval(timer);
+        timer = null;
+        if (stream) stream.getTracks().forEach((t) => t.stop());
+        stream = null;
+        invoke('qr_disarm').catch(() => {});
+      };
+      const finish = (v) => { if (done) return; done = true; stop(); resolve(v); };
+      const el = sheet(h('h2', { class: 'title', text: 'Skanuj kod QR' }), h('div', { class: 'scanbox' }, video, h('div', { class: 'scanframe' })), hint,
+        h('button', { class: 'pill line block', onclick: () => closeSheet() }, 'Anuluj'));
+      el._onClose = () => finish(null);
+      const tick = async () => {
+        if (busyFrame || !video.videoWidth) return;
+        busyFrame = true;
+        try {
+          // środkowy kwadrat (to, co widać w ramce) bez zbędnego zmniejszania –
+          // gęste kody (linki WalletConnect) potrzebują ≥ 3 pikseli na moduł
+          const side = Math.min(video.videoWidth, video.videoHeight);
+          const w = Math.max(32, Math.min(side, 800)), hh = w;
+          canvas.width = w; canvas.height = hh;
+          const cx = canvas.getContext('2d', { willReadFrequently: true });
+          cx.drawImage(video, (video.videoWidth - side) / 2, (video.videoHeight - side) / 2, side, side, 0, 0, w, hh);
+          const rgba = cx.getImageData(0, 0, w, hh).data;
+          const g = new Uint8Array(w * hh);
+          for (let i = 0, j = 0; j < g.length; i += 4, j++) g[j] = (rgba[i] * 77 + rgba[i + 1] * 150 + rgba[i + 2] * 29) >> 8;
+          const text = await T.invoke('qr_frame', g, { headers: { 'x-w': String(w), 'x-h': String(hh) } });
+          if (text && !done) {
+            try {
+              const r = await call('qr_parse', { text, chain: chain || null });
+              done = true; stop(); closeSheet(); resolve(r);
+            } catch (e) { hint.className = 'lead c accent'; hint.textContent = errMsg(e); }
+          }
+        } catch (e) {
+          const m = errMsg(e);
+          if (m === 'LOCKED' || /wygasło/.test(m)) { closeSheet(); toast(m === 'LOCKED' ? 'Portfel został zablokowany' : m, true); }
+        }
+        busyFrame = false;
+      };
+      call('qr_arm')
+        .then(() => navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } } }))
+        .then((s) => {
+          if (done) { s.getTracks().forEach((t) => t.stop()); return; }
+          stream = s;
+          video.srcObject = s;
+          timer = setInterval(tick, 220);
+        })
+        .catch((e) => {
+          const n = e && e.name;
+          toast(n === 'NotAllowedError' ? 'Brak zgody na użycie aparatu' : n === 'NotFoundError' ? 'Nie znaleziono aparatu' : errMsg(e), true);
+          closeSheet();
+        });
+    });
+  }
+  function scanNotes(r) { if (r && r.notes && r.notes.length) toast(r.notes.join(' · ')); }
 
   // ---------- siła hasła ----------
   function strength(pw) {
@@ -451,7 +519,7 @@
         h('div', { class: 'cap', style: 'justify-content:space-between' }, h('span', { text: 'Saldo · Algorand MainNet' }), chipBox),
         bigEl, subEl,
         h('div', { class: 'addr', onclick: () => copy(a.address, 'Skopiowano adres') }, h('span', { text: short(a.address) }), icon('copy')),
-        h('div', { class: 'row' },
+        h('div', { class: ['xlm', 'xdc', 'hbar'].includes(S.net) ? 'row four' : 'row' },
           h('button', { class: 'pill light', onclick: () => go(sendScreen) }, icon('send'), 'Wyślij'),
           h('button', { class: 'pill light', onclick: () => go(receiveScreen) }, icon('recv'), 'Odbierz'),
           h('button', { class: 'pill light', onclick: () => go(swapScreen) }, icon('swap'), 'Wymień'))),
@@ -601,7 +669,13 @@
         opt('ALGO', 'Algorand', 'dostępne do wysłania', i.spendable || '—'),
         opt('USDC', 'USD Coin', i.usdc_opted_in ? 'ASA 31566704' : 'niewłączone na tym koncie', i.usdc_opted_in ? i.usdc : '—'),
         ...(i.others || []).map((o) => opt(String(o.id), o.name, 'ASA ' + o.id, o.amount))),
-      h('label', { class: 'f', text: 'Odbiorca' }), to, toMsg,
+      h('label', { class: 'f', text: 'Odbiorca' }), h('div', { class: 'inp-wrap' }, to, h('button', { class: 'pill dark sm', 'aria-label': 'Skanuj kod QR', onclick: async () => {
+        const r = await scanQR('algo');
+        if (!r) return;
+        to.value = r.address; to.oninput();
+        if (r.amount && asset === 'ALGO') amount.value = r.amount;
+        scanNotes(r);
+      } }, icon('scan'), 'Skanuj')), toMsg,
       h('label', { class: 'f', text: 'Kwota' }), h('div', { class: 'inp-wrap', style: 'position:relative' }, amount, maxBtn, suffix),
       h('p', { class: 'note', text: 'Zawsze porównaj pierwsze i ostatnie 6 znaków adresu z innym źródłem – złośliwe oprogramowanie potrafi podmieniać adresy w schowku.' }),
       btn);
@@ -790,12 +864,13 @@
     const iotaUrl = h('input', { class: 'inp mono', placeholder: 'domyślnie: api.mainnet.iota.cafe', autocomplete: 'off', spellcheck: 'false' });
     const koiosUrl = h('input', { class: 'inp mono', placeholder: 'domyślnie: api.koios.rest', autocomplete: 'off', spellcheck: 'false' });
     const koiosKey = h('input', { class: 'inp mono', type: 'password', placeholder: 'klucz API Koios (opcjonalny)', autocomplete: 'off' });
-    call('get_settings').then((s) => { algod.value = s.algod_url || ''; token.value = s.algod_token || ''; idx.value = s.indexer_url || ''; wcId.value = s.wc_project_id || ''; swapKey.value = s.swap_api_key || ''; horizon.value = s.horizon_url || ''; xrplUrl.value = s.xrpl_url || ''; mirror.value = s.hedera_mirror_url || ''; xdcUrl.value = s.xdc_rpc_url || ''; xdcKey.value = s.xdc_api_key || ''; iotaUrl.value = s.iota_rpc_url || ''; koiosUrl.value = s.koios_url || ''; koiosKey.value = s.koios_api_key || ''; });
+    const sorobanUrl = h('input', { class: 'inp mono', placeholder: 'domyślnie: Gateway + sorobanrpc.com', autocomplete: 'off', spellcheck: 'false' });
+    call('get_settings').then((s) => { algod.value = s.algod_url || ''; token.value = s.algod_token || ''; idx.value = s.indexer_url || ''; wcId.value = s.wc_project_id || ''; swapKey.value = s.swap_api_key || ''; horizon.value = s.horizon_url || ''; xrplUrl.value = s.xrpl_url || ''; mirror.value = s.hedera_mirror_url || ''; xdcUrl.value = s.xdc_rpc_url || ''; xdcKey.value = s.xdc_api_key || ''; iotaUrl.value = s.iota_rpc_url || ''; koiosUrl.value = s.koios_url || ''; koiosKey.value = s.koios_api_key || ''; sorobanUrl.value = s.soroban_rpc_url || ''; });
     const save = h('button', { class: 'pill dark block' }, 'Zapisz ustawienia sieci');
     save.onclick = async () => {
       busy(save, true, 'Sprawdzanie węzła…');
       try {
-        await call('set_settings', { settings: { algod_url: algod.value.trim(), algod_token: token.value.trim(), indexer_url: idx.value.trim(), wc_project_id: wcId.value.trim(), swap_api_key: swapKey.value.trim(), horizon_url: horizon.value.trim(), xrpl_url: xrplUrl.value.trim(), hedera_mirror_url: mirror.value.trim(), xdc_rpc_url: xdcUrl.value.trim(), xdc_api_key: xdcKey.value.trim(), iota_rpc_url: iotaUrl.value.trim(), koios_url: koiosUrl.value.trim(), koios_api_key: koiosKey.value.trim() } });
+        await call('set_settings', { settings: { algod_url: algod.value.trim(), algod_token: token.value.trim(), indexer_url: idx.value.trim(), wc_project_id: wcId.value.trim(), swap_api_key: swapKey.value.trim(), horizon_url: horizon.value.trim(), xrpl_url: xrplUrl.value.trim(), hedera_mirror_url: mirror.value.trim(), xdc_rpc_url: xdcUrl.value.trim(), xdc_api_key: xdcKey.value.trim(), iota_rpc_url: iotaUrl.value.trim(), koios_url: koiosUrl.value.trim(), koios_api_key: koiosKey.value.trim(), soroban_rpc_url: sorobanUrl.value.trim() } });
         toast('Zapisano ustawienia');
       } catch (e) { toast(errMsg(e), true); }
       busy(save, false);
@@ -824,6 +899,7 @@
         h('p', { class: 'note', text: 'Własny węzeł = pełna prywatność sald. Każdy węzeł jest sprawdzany: musi należeć do MainNet (genesis hash).' })),
       h('section', { class: 'panel' }, h('h2', { text: 'Sieci Stellar · XRPL · Hedera · XDC · IOTA · Cardano' }),
         h('label', { class: 'f', style: 'margin-top:0', text: 'Horizon (Stellar)' }), horizon,
+        h('label', { class: 'f', text: 'Stellar RPC – kontrakty Soroban (mosty)' }), sorobanUrl,
         h('label', { class: 'f', text: 'Węzeł rippled JSON-RPC (XRPL)' }), xrplUrl,
         h('label', { class: 'f', text: 'Mirror Node (Hedera)' }), mirror,
         h('label', { class: 'f', text: 'Węzeł JSON-RPC (XDC)' }), xdcUrl,
@@ -1075,8 +1151,12 @@
       h('section', { class: 'hero' },
         h('div', { class: 'cap' }, icon('link'), 'WalletConnect v2 · ALGO · XLM · XRP · HBAR · XDC · ADA'),
         h('div', { class: 'big', text: 'Połącz z dAppem' }),
-        h('div', { class: 'sub', text: 'Na stronie dAppa (Tinyman, Folks Finance, SaucerSwap, Aquarius, XSwap, Minswap…) wybierz WalletConnect, skopiuj link „wc:…” i wklej poniżej. Każdy podpis zatwierdzasz hasłem.' })),
-      h('label', { class: 'f', text: 'Link WalletConnect' }), h('div', { class: 'inp-wrap' }, uri, paste), btn,
+        h('div', { class: 'sub', text: 'Na stronie dAppa (Tinyman, Folks Finance, SaucerSwap, Aquarius, XSwap, Minswap…) wybierz WalletConnect i zeskanuj kod QR albo skopiuj link „wc:…” i wklej go poniżej. Każdy podpis zatwierdzasz hasłem.' })),
+      h('label', { class: 'f', text: 'Link WalletConnect' }), h('div', { class: 'inp-wrap' }, uri, paste),
+      h('button', { class: 'pill line block', onclick: async () => {
+        const r = await scanQR(null);
+        if (r && r.uri) { uri.value = r.uri; btn.click(); }
+      } }, icon('scan'), 'Zeskanuj kod QR dAppa'), btn,
       h('section', { class: 'panel' }, h('h2', {}, 'Połączone', status), list),
       h('p', { class: 'note', text: 'Bastion dekoduje każdą transakcję dAppa i blokuje te, które zmieniają klucz lub sygnatariuszy konta (rekey, SetRegularKey, setOptions, zmiana klucza Hedera, delegowanie EIP-7702) albo je zamykają. Grupy Algorand i transakcje XDC dodatkowo symuluje na węźle. W Cardano pokazuje bilans portfela, kontrakty, zabezpieczenie (collateral) i zmiany stakingu.' }),
       h('p', { class: 'note', text: 'Cardano łączy się przez WalletConnect (CIP-34, np. Minswap). dAppy IOTA obsługują wyłącznie rozszerzenia przeglądarki (wallet-standard) – z IOTA korzystasz w Bastion przez wysyłkę i odbiór.' }));
@@ -1141,12 +1221,18 @@
   // =====================================================================
   //  Sieci Stellar / XRPL / Hedera
   // =====================================================================
+  /** Ikona sieci (src/icons/net-*.png); bez pliku – kolorowa kropka jak dotąd. */
+  function netIcon(n) {
+    const img = h('img', { class: 'ni', alt: '', src: 'icons/net-' + n + '.png', draggable: 'false' });
+    img.addEventListener('error', () => img.replaceWith(h('i')), { once: true });
+    return img;
+  }
   function netBar() {
     const bar = h('div', { class: 'netbar' }, ...Object.keys(NETS).map((n) => h('button', {
       class: 'nb n-' + n + (S.net === n ? ' on' : ''),
       'aria-label': NETS[n].name,
       onclick: () => { if (S.net !== n) { setNet(n); reset(home); } },
-    }, h('i'), NETS[n].ticker)));
+    }, netIcon(n), NETS[n].ticker)));
     // na wąskich ekranach pasek się przewija – aktywna sieć zawsze widoczna
     setTimeout(() => { const on = bar.querySelector('.on'); if (on && bar.scrollWidth > bar.clientWidth) bar.scrollLeft = on.offsetLeft - (bar.clientWidth - on.offsetWidth) / 2; }, 0);
     return bar;
@@ -1202,10 +1288,11 @@
       h('section', { class: 'hero' },
         h('div', { class: 'cap', style: 'justify-content:space-between' }, h('span', { text: 'Saldo · ' + N.name + ' MainNet' }), chipBox),
         bigEl, subEl, addrEl,
-        h('div', { class: 'row' },
+        h('div', { class: ['xlm', 'xdc', 'hbar'].includes(S.net) ? 'row four' : 'row' },
           h('button', { class: 'pill light', onclick: () => go(sendScreen) }, icon('send'), 'Wyślij'),
           h('button', { class: 'pill light', onclick: () => go(receiveScreen) }, icon('recv'), 'Odbierz'),
-          h('button', { class: 'pill light', onclick: () => go(tokensScreen) }, icon('coins'), 'Tokeny'))),
+          h('button', { class: 'pill light', onclick: () => go(tokensScreen) }, icon('coins'), 'Tokeny'),
+          ['xlm', 'xdc', 'hbar'].includes(S.net) ? h('button', { class: 'pill light', onclick: () => go(bridgeScreen) }, icon('swap'), 'Most') : null)),
       h('section', { class: 'panel' }, h('h2', {}, 'Aktywa', h('a', { onclick: () => reset(home) }, 'Odśwież')), assets),
       h('section', { class: 'panel' }, h('h2', {}, 'Historia', h('span', { class: 'muted', style: 'font-size:11px;font-weight:500', text: 'ostatnie 25' })), hist));
 
@@ -1392,11 +1479,120 @@
       h('section', { class: 'panel', style: 'margin-top:0' }, h('h2', {}, 'Aktywo'),
         opt('', N.name, 'dostępne do wysłania', i.spendable || '—'),
         ...held.map((t) => opt(t.key, t.code, t.verified ? t.name : 'spoza listy zaufanych', t.balance))),
-      h('label', { class: 'f', text: 'Odbiorca' }), to, toMsg,
+      h('label', { class: 'f', text: 'Odbiorca' }), h('div', { class: 'inp-wrap' }, to, h('button', { class: 'pill dark sm', 'aria-label': 'Skanuj kod QR', onclick: async () => {
+        const net = S.net;
+        const r = await scanQR(net);
+        if (!r || net !== S.net) return;
+        to.value = r.address; to.oninput();
+        if (r.amount && !token) amount.value = r.amount;
+        if (r.memo && memoLabel) memo.value = r.memo;
+        scanNotes(r);
+      } }, icon('scan'), 'Skanuj')), toMsg,
       h('label', { class: 'f', text: 'Kwota' }), h('div', { class: 'inp-wrap', style: 'position:relative' }, amount, suffix),
       memoLabel ? [h('label', { class: 'f', text: memoLabel }), memo] : null,
       h('p', { class: 'note', text: S.net === 'xdc' ? 'Adresy xdc… i 0x… to ten sam adres. Porównaj początek i koniec adresu z innym źródłem – złośliwe oprogramowanie podmienia adresy w schowku.' : S.net === 'ada' ? 'Tokeny Cardano zawsze podróżują z minimalną ilością ADA (ok. 1–1,5 ADA) – Bastion doliczy ją automatycznie. Porównaj początek i koniec adresu z innym źródłem.' : S.net === 'iota' ? 'Giełdy przyjmują IOTA na zwykły adres 0x… bez memo. Porównaj początek i koniec adresu z innym źródłem – złośliwe oprogramowanie podmienia adresy w schowku.' : 'Wysyłasz na giełdę? Sprawdź, czy wymaga ' + (S.net === 'xrp' ? 'tagu' : 'memo') + ' – bez niego środki mogą utknąć. Porównaj początek i koniec adresu z innym źródłem.' }),
       btn);
+  }
+
+  // ---------- mosty natywne (CCTP, USDT0/LayerZero) ----------
+  const BR_STATUS = { sent: ['w drodze', ''], ready: ['do odbioru', 'warn'], done: ['zakończony', ''], failed: ['błąd', 'warn'] };
+  function bridgeScreen() {
+    const a = cur();
+    let routes = [], route = null, dest = null;
+    const routeBox = h('div', {}, h('div', { class: 'center' }, h('span', { class: 'spin dk' })));
+    const destBox = h('div', {});
+    const amount = h('input', { class: 'inp tnum', inputmode: 'decimal', placeholder: '0.00', autocomplete: 'off' });
+    const suffix = h('span', { class: 'muted', style: 'position:absolute;right:18px;top:15px;font-weight:600', text: '' });
+    const list = h('div', {}, h('div', { class: 'center' }, h('span', { class: 'spin dk' })));
+    const btn = h('button', { class: 'pill cta' }, sparkle(), 'Wyceń przelew');
+    const drawDest = () => {
+      if (!route) return destBox.replaceChildren();
+      const opts = S.accounts.filter((x) => netOf(x) === route.to);
+      if (!opts.find((x) => x.id === dest)) dest = (opts[0] || {}).id || null;
+      destBox.replaceChildren(h('label', { class: 'f', text: 'Konto docelowe · ' + NETS[route.to].name }),
+        ...(opts.length ? opts.map((x) => h('div', { class: 'opt' + (x.id === dest ? ' sel' : ''), onclick: () => { dest = x.id; drawDest(); } },
+          h('span', { class: 'radio' }), h('div', { class: 'nm' }, h('b', { text: x.label }), h('small', { text: short(x.address) })))) : [h('div', { class: 'empty', text: 'Nie masz konta ' + NETS[route.to].ticker + ' – dodaj je w Ustawieniach' })]));
+      suffix.textContent = route.token;
+    };
+    const drawRoutes = () => {
+      const mine = routes.filter((r) => r.from === S.net);
+      if (!route || route.from !== S.net) route = mine[0] || null;
+      routeBox.replaceChildren(...mine.map((r) => h('div', { class: 'opt' + (route && r.id === route.id ? ' sel' : ''), onclick: () => { route = r; drawRoutes(); } },
+        h('span', { class: 'radio' }), h('div', { class: 'nm' }, h('b', { text: r.token + ' → ' + NETS[r.to].name }), h('small', { text: r.protocol + ' · ' + r.eta })))));
+      drawDest();
+    };
+    const drawList = (items) => {
+      list.replaceChildren(...(items.length ? items.map((r) => {
+        const [from, to] = { usdc_xlm_xdc: ['xlm', 'xdc'], usdc_xdc_xlm: ['xdc', 'xlm'], usdt0_xlm_hbar: ['xlm', 'hbar'], usdt0_hbar_xlm: ['hbar', 'xlm'] }[r.route] || ['?', '?'];
+        const [lbl, cls] = BR_STATUS[r.status] || [r.status, ''];
+        const act = r.status === 'ready' ? h('button', { class: 'pill dark sm', onclick: (e) => claim(e.currentTarget, r) }, 'Odbierz')
+          : r.status === 'sent' ? h('button', { class: 'pill line sm', onclick: (e) => refreshOne(e.currentTarget, r) }, 'Sprawdź') : h('span', { class: 'chip ' + cls, text: lbl });
+        return h('div', { class: 'row-item' }, h('div', { class: 'ic dark' }, icon('swap')),
+          h('div', { class: 'tx' }, h('small', { text: fmtTime(r.created) + ' · ' + lbl + (r.note ? ' · ' + r.note : '') }), h('b', { text: r.amount + ' ' + (r.route.startsWith('usdc') ? 'USDC' : 'USDT0') + ' · ' + NETS[from].ticker + ' → ' + NETS[to].ticker })), act);
+      }) : [h('div', { class: 'empty', text: 'Brak przelewów przez mosty' })]));
+    };
+    const loadList = async (poll) => {
+      try {
+        let items = await call('bridge_list');
+        drawList(items);
+        if (poll) for (const r of items.filter((x) => x.status === 'sent').slice(0, 5)) { try { await call('bridge_refresh', { id: r.id }); } catch (_) {} }
+        if (poll) drawList(await call('bridge_list'));
+      } catch (e) { list.replaceChildren(h('div', { class: 'empty', text: errMsg(e) })); }
+    };
+    const refreshOne = async (b, r) => {
+      busy(b, true, '');
+      try { const x = await call('bridge_refresh', { id: r.id }); toast(x.status === 'ready' ? 'Atestacja gotowa – możesz odebrać środki' : x.status === 'done' ? 'Dostarczono' : 'Jeszcze w drodze'); } catch (e) { toast(errMsg(e), true); }
+      loadList(false);
+    };
+    const claim = async (b, r) => {
+      const to = { usdc_xlm_xdc: 'XDC', usdc_xdc_xlm: 'Stellar' }[r.route];
+      const pw = await promptPassword('Odbierz ' + r.amount + ' USDC', 'Podpiszesz transakcję w sieci ' + to + ' (opłata sieci z konta docelowego). Portfel sprawdził wcześniej, że wiadomość Circle zgadza się z przelewem.', 'Odbierz');
+      if (!pw) return;
+      busy(b, true, '');
+      try { await call('bridge_claim', { id: r.id, password: pw }); toast('Odebrano'); } catch (e) { toast(errMsg(e), true); }
+      loadList(false);
+    };
+    btn.onclick = async () => {
+      if (!route || !dest) return toast('Wybierz trasę i konto docelowe', true);
+      busy(btn, true, 'Wycena…');
+      try {
+        const q = await call('bridge_quote', { route: route.id, fromId: a.id, toId: dest, amount: amount.value.trim() });
+        busy(btn, false);
+        bridgeReview(q, () => loadList(false));
+      } catch (e) { busy(btn, false); toast(errMsg(e), true); }
+    };
+    add(header('Most · ' + NETS[S.net].ticker),
+      h('section', { class: 'panel', style: 'margin-top:0' }, h('h2', {}, 'Trasa'), routeBox, destBox),
+      h('label', { class: 'f', text: 'Kwota' }), h('div', { class: 'inp-wrap', style: 'position:relative' }, amount, suffix), btn,
+      h('p', { class: 'note', text: 'Tylko mosty natywne: USDC przez Circle CCTP (spalenie i wybicie u emitenta) i USDT0 przez oficjalny OFT Tethera na LayerZero. Kwota przechodzi 1:1, bez poślizgu i bez pul płynności. Portfel weryfikuje kontrakty i każdą autoryzację przed podpisem.' }),
+      h('section', { class: 'panel' }, h('h2', {}, 'Przelewy', h('a', { onclick: () => loadList(true) }, 'Odśwież')), list));
+    call('bridge_routes').then((r) => { routes = r; drawRoutes(); if (!routes.some((x) => x.from === S.net)) routeBox.replaceChildren(h('div', { class: 'empty', text: 'Z sieci ' + NETS[S.net].name + ' nie ma mostu natywnego' })); }).catch((e) => routeBox.replaceChildren(h('div', { class: 'empty', text: errMsg(e) })));
+    loadList(true);
+  }
+
+  function bridgeReview(q, onDone) {
+    const pw = h('input', { class: 'inp', type: 'password', autocomplete: 'off', placeholder: 'Hasło portfela' });
+    const btn = h('button', { class: 'pill cta' }, sparkle(), 'Wyślij przez most');
+    btn.onclick = async () => {
+      if (!pw.value) return pw.focus();
+      busy(btn, true, 'Wysyłanie… (może potrwać do minuty)');
+      const p = pw.value; wipe(pw);
+      try {
+        const r = await call('bridge_start', { draftId: q.draft_id, password: p });
+        closeSheet();
+        toast(r.route.startsWith('usdc') ? 'Wysłano – po atestacji Circle odbierz środki w „Przelewy”' : 'Wysłano – LayerZero dostarczy środki automatycznie');
+        if (onDone) onDone();
+      } catch (e) { busy(btn, false); toast(errMsg(e), true); }
+    };
+    pw.onkeydown = (e) => { if (e.key === 'Enter') btn.click(); };
+    sheet(h('h2', { class: 'title', text: 'Przelew przez most' }),
+      h('section', { class: 'hero' }, h('div', { class: 'cap', text: 'Wysyłasz' }), h('div', { class: 'big tnum', text: q.send }), h('div', { class: 'sub', text: 'Otrzymasz ' + q.receive })),
+      h('section', { class: 'panel' }, ...q.lines.map(([k, v]) => kv(k, v, /^(0x|xdc|G[A-Z2-7]{20})/.test(v.split(' · ').pop()) ? '' : 'wrap')), kv('Opłaty', q.fees, 'wrap')),
+      h('section', { class: 'panel' }, h('h2', { text: 'Kroki' }), ...q.steps.map((t, i) => h('div', { class: 'kv' }, h('span', { text: String(i + 1) }), h('b', { text: t, style: 'white-space:normal;text-align:left;flex:1;word-break:normal' })))),
+      q.warnings.length ? h('div', { class: 'chips' }, ...q.warnings.map((w) => h('span', { class: 'chip warn', style: 'white-space:normal;line-height:1.4' }, icon('alert'), w))) : null,
+      h('p', { class: 'note', text: q.eta }),
+      h('label', { class: 'f', text: 'Hasło' }), pw, btn,
+      h('button', { class: 'pill line block', onclick: closeSheet }, 'Anuluj'));
   }
 
   function chainReceive() {

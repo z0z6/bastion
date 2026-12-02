@@ -63,6 +63,12 @@ fn strkey_decode(ver: u8, s: &str, len: usize) -> Result<Vec<u8>, String> {
     Ok(raw[1..len + 1].to_vec())
 }
 
+/// Identyfikator kontraktu Soroban (C…) -> 32 bajty.
+pub fn parse_contract(s: &str) -> Result<[u8; 32], String> {
+    let v = strkey_decode(VER_CONTRACT, s, 32).map_err(|_| "Niepoprawny identyfikator kontraktu Stellar (C…)".to_string())?;
+    Ok(v.try_into().unwrap())
+}
+
 pub fn account_id(pk: &[u8; 32]) -> String {
     strkey_encode(VER_ACCOUNT, pk)
 }
@@ -113,32 +119,32 @@ pub fn parse_destination(s: &str) -> Result<([u8; 32], Option<u64>), String> {
 #[derive(Default)]
 pub struct W(pub Vec<u8>);
 impl W {
-    fn u32(&mut self, v: u32) {
+    pub(crate) fn u32(&mut self, v: u32) {
         self.0.extend_from_slice(&v.to_be_bytes());
     }
-    fn i32(&mut self, v: i32) {
+    pub(crate) fn i32(&mut self, v: i32) {
         self.0.extend_from_slice(&v.to_be_bytes());
     }
-    fn u64(&mut self, v: u64) {
+    pub(crate) fn u64(&mut self, v: u64) {
         self.0.extend_from_slice(&v.to_be_bytes());
     }
-    fn i64(&mut self, v: i64) {
+    pub(crate) fn i64(&mut self, v: i64) {
         self.0.extend_from_slice(&v.to_be_bytes());
     }
-    fn fixed(&mut self, b: &[u8]) {
+    pub(crate) fn fixed(&mut self, b: &[u8]) {
         self.0.extend_from_slice(b);
         let pad = (4 - b.len() % 4) % 4;
         self.0.extend(std::iter::repeat_n(0u8, pad));
     }
-    fn var(&mut self, b: &[u8]) {
+    pub(crate) fn var(&mut self, b: &[u8]) {
         self.u32(b.len() as u32);
         self.fixed(b);
     }
-    fn account(&mut self, pk: &[u8; 32]) {
+    pub(crate) fn account(&mut self, pk: &[u8; 32]) {
         self.i32(0); // PUBLIC_KEY_TYPE_ED25519
         self.fixed(pk);
     }
-    fn muxed(&mut self, pk: &[u8; 32], id: Option<u64>) {
+    pub(crate) fn muxed(&mut self, pk: &[u8; 32], id: Option<u64>) {
         match id {
             None => {
                 self.i32(0); // KEY_TYPE_ED25519
@@ -151,7 +157,7 @@ impl W {
             }
         }
     }
-    fn asset(&mut self, a: &Asset) {
+    pub(crate) fn asset(&mut self, a: &Asset) {
         match a {
             Asset::Native => self.i32(0),
             Asset::Credit { code, issuer } => {

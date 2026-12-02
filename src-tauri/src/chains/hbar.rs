@@ -300,6 +300,8 @@ pub enum Data {
     Transfer { hbar: Vec<(Dest, i64)>, tokens: Vec<(Id, u32, Vec<(Dest, i64)>)> },
     Associate { account: Id, tokens: Vec<Id> },
     UpdateKey { account: Id, key: PW },
+    /// wywołanie kontraktu (adres EVM 20 B; „long-zero” = 0.0.x), `amount` w tinybarach
+    ContractCall { contract: [u8; 20], gas: u64, amount: i64, params: Vec<u8> },
 }
 
 pub struct Body {
@@ -364,6 +366,27 @@ pub fn encode_body(b: &Body) -> Vec<u8> {
                 ta.msg(2, &t.enc());
             }
             w.msg(40, &ta);
+        }
+        Data::ContractCall { contract, gas, amount, params } => {
+            let mut cid = PW::default();
+            if contract[..12].iter().all(|b| *b == 0) {
+                cid.uint(1, u32::from_be_bytes(contract[0..4].try_into().unwrap()) as u64);
+                cid.uint(2, u64::from_be_bytes(contract[4..12].try_into().unwrap()));
+                cid.uint(3, u64::from_be_bytes(contract[12..20].try_into().unwrap()));
+            } else {
+                // jak w oficjalnym SDK (ContractId.fromEvmAddress): jawne contractNum = 0, potem evm_address
+                cid.varint_raw(3 << 3);
+                cid.varint_raw(0);
+                cid.bytes(4, contract);
+            }
+            let mut cc = PW::default();
+            cc.msg(1, &cid);
+            cc.int(2, *gas as i64);
+            if *amount != 0 {
+                cc.int(3, *amount);
+            }
+            cc.bytes(4, params);
+            w.msg(7, &cc);
         }
         Data::UpdateKey { account, key } => {
             let mut cu = PW::default();
@@ -831,6 +854,33 @@ fn mirror_base(net: &Net) -> String {
     } else {
         MIRROR.to_string()
     }
+}
+
+/// Adres EVM „long-zero” konta 0.0.x.
+pub fn long_zero(id: &Id) -> [u8; 20] {
+    let mut a = [0u8; 20];
+    a[0..4].copy_from_slice(&(id.shard as u32).to_be_bytes());
+    a[4..12].copy_from_slice(&id.realm.to_be_bytes());
+    a[12..20].copy_from_slice(&id.num.to_be_bytes());
+    a
+}
+
+/// eth_call / estimateGas przez Mirror Node (`/api/v1/contracts/call`).
+/// `value` w tinybarach. Zwraca bajty wyniku (przy estimate – słowo z limitem gazu).
+pub async fn evm_call(net: &Net, from: &[u8; 20], to: &[u8; 20], value: u64, data: &[u8], estimate: bool) -> Result<Vec<u8>, String> {
+    let body = serde_json::to_vec(&serde_json::json!({
+        "block": "latest", "estimate": estimate, "from": format!("0x{}", keys::hex(from)),
+        "to": format!("0x{}", keys::hex(to)), "data": format!("0x{}", keys::hex(data)), "value": value,
+    }))
+    .unwrap();
+    let (st, resp) = net.http("POST", &format!("{}/api/v1/contracts/call", mirror_base(net)), &[("Content-Type", "application/json"), ("Accept", "application/json")], Some(body)).await?;
+    let v: Value = serde_json::from_slice(&resp).unwrap_or(Value::Null);
+    if !(200..300).contains(&st) {
+        let m = v["_status"]["messages"][0]["detail"].as_str().or(v["_status"]["messages"][0]["message"].as_str()).unwrap_or("błąd wykonania");
+        return Err(format!("Hedera (symulacja kontraktu): {}", m.chars().take(160).collect::<String>()));
+    }
+    let r = v["result"].as_str().ok_or("Mirror Node: brak wyniku")?;
+    keys::unhex(r.trim_start_matches("0x"))
 }
 
 pub async fn mirror(net: &Net, path: &str) -> Result<Option<Value>, String> {

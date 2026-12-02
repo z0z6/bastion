@@ -103,6 +103,33 @@ z danymi na łańcuchu.
 | dAppy (`cip34:1-764824073`) | `cardano_signTx` (zwraca zestaw świadków jak CIP-30), `cardano_signData` (CIP-8 COSE_Sign1), automatyczne `getUtxos`/`getBalance`/`getCollateral`/`getUsedAddresses`/`getRewardAddresses`/`submitTx`. Przegląd: bilans portfela policzony z UTxO (co wychodzi, co wraca), wyjścia do kontraktów z danymi, collateral, delegowanie, wypłaty nagród, wybicia; **blokowane**: sieć testowa, certyfikaty zarządzania (komitet, DRep), propozycje i wypłaty ze skarbca, „wiadomości” będące transakcjami. Większość dAppów Cardano używa rozszerzeń CIP-30 – działają te, które obsługują WalletConnect (np. Minswap) |
 | Dane | Koios `api.koios.rest` (darmowy limit 5 000 zapytań dziennie; opcjonalny klucz API lub własna instancja) |
 
+### Mosty natywne (USDC i USDT0)
+
+Tylko trasy obsługiwane przez emitentów tokenów – bez pul płynności, poślizgu i pośredników.
+Kwota przechodzi 1:1, a koszt jest stały i znany przed podpisem:
+
+| Trasa | Protokół | Przebieg |
+|---|---|---|
+| USDC Stellar ↔ XDC | Circle CCTP V2 (transfer standardowy) | spalenie u Circle → atestacja (zwykle kilka minut) → odbiór w sieci docelowej osobnym podpisem (zakładka „Przelewy”). Do Stellar przez `CctpForwarder` Circle |
+| USDT0 Stellar ↔ Hedera | LayerZero OFT (oficjalna sieć USDT0 Tethera) | jedna transakcja; dostawa automatyczna (zwykle 1–5 minut); opłata LayerZero w XLM/HBAR wyceniana z kontraktu |
+
+* Adresy kontraktów są wpisane na stałe i sprawdzane w testach; portfel nie przyjmuje adresów z zewnątrz.
+* Przed podpisem portfel sprawdza wiadomość CCTP (domeny, token, odbiorcę, kwotę, maks. opłatę),
+  `peer`/`token` kontraktu OFT i **każdą autoryzację Soroban** (dozwolone wyłącznie spalenie własnego
+  tokenu i opłata dla endpointu LayerZero), a koszt zasobów Soroban jest ograniczony do 5 XLM.
+* Limity: opłata Circle maks. 0,5%, opłata LayerZero maks. 50 XLM / 50 HBAR, minimalna kwota 0,1.
+* Kontrakty Soroban (Stellar) wymagają węzła Stellar RPC – domyślnie publiczne, własny w Ustawieniach.
+* Przed pierwszym większym przelewem wyślij małą kwotę testową.
+
+### Skanowanie kodów QR
+* Aparat w przycisku skanowania przy polu adresu (wysyłka) i w zakładce dAppy (parowanie WalletConnect).
+* Dekodowanie odbywa się w rdzeniu Rust (`rqrr`), interfejs dostaje tylko wynik. Dostęp do kamery
+  jest przyznawany na 90 s po naciśnięciu „Skanuj” – w innym momencie WebView dostaje odmowę;
+  mikrofon, udostępnianie ekranu i lokalizacja są zawsze blokowane.
+* Rozpoznawane formaty: adresy wszystkich sieci, ARC-26 (`algorand://`), SEP-7 (`web+stellar:pay`),
+  EIP-681 (`ethereum:` / XDC), CIP-13 (`web+cardano:`), tag docelowy XRPL, `wc:…@2`.
+  Kwota i memo z kodu są wstawiane do formularza do sprawdzenia – nic nie jest wysyłane automatycznie.
+
 ## Zgodność i weryfikacja
 
 * **IOTA** (`tests/xcheck_js/chains_stage3.mjs`): adres z frazy = `@iota/iota-sdk` `Ed25519Keypair.deriveKeypair`;
@@ -198,6 +225,12 @@ npx tauri android init --ci && npm run build:android   # wymaga Android SDK + ND
 GitHub Actions (`.github/workflows/build.yml`) buduje wszystko i – po tagu `v*` – publikuje wydanie
 z sumami SHA-256 i atestacją pochodzenia (SLSA). Stały klucz podpisu APK: sekrety
 `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`.
+
+### Ikony sieci
+Ikony na przyciskach sieci pochodzą z CoinGecko i leżą w repo (`src/icons/net-*.png`) – aplikacja
+nie łączy się z CoinGecko w trakcie działania. Aby je pobrać lub odświeżyć: Actions → „icons” →
+Run workflow, a potem wgraj pliki z artefaktu `bastion-icons` do `src/icons/` (albo lokalnie
+`node tools/fetch-icons.mjs`). Bez plików przyciski pokazują kolorowe kropki.
 
 ## Opłaty i rezerwy
 

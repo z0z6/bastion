@@ -250,7 +250,7 @@ pub async fn chain_import_preview(st: State<'_, AppState>, chain: String, phrase
 // =====================================================================
 
 /// Konto Hedera przypisane do kluczy (pamięć podręczna, weryfikowana z Mirror Node).
-async fn hbar_account(st: &AppState, v: &AccountView) -> R<Option<(hbar::Id, Value)>> {
+pub(crate) async fn hbar_account(st: &AppState, v: &AccountView) -> R<Option<(hbar::Id, Value)>> {
     let n = st.net.read().await;
     let cached = st.hids.lock().unwrap().get(&v.id).cloned();
     let ids = match cached {
@@ -276,7 +276,7 @@ async fn hbar_account(st: &AppState, v: &AccountView) -> R<Option<(hbar::Id, Val
 }
 
 /// Którym kluczem podpisywać (na podstawie stanu konta w sieci).
-fn hbar_signer(v: &AccountView, acct: &Value) -> R<Use> {
+pub(crate) fn hbar_signer(v: &AccountView, acct: &Value) -> R<Use> {
     let k = acct["key"]["key"].as_str().unwrap_or("").to_ascii_lowercase();
     if Some(k.as_str()) == v.pub_rot.as_deref() {
         Ok(Use::Rot)
@@ -287,7 +287,7 @@ fn hbar_signer(v: &AccountView, acct: &Value) -> R<Use> {
     }
 }
 
-fn xlm_signer(v: &AccountView, acct: &Value) -> Use {
+pub(crate) fn xlm_signer(v: &AccountView, acct: &Value) -> Use {
     let rot = v.pub_rot.as_deref().and_then(|h| keys::unhex(h).ok()).and_then(|b| <[u8; 32]>::try_from(b).ok()).map(|k| xlm::account_id(&k));
     let master = acct["thresholds"].is_object().then(|| acct["signers"].as_array().and_then(|s| s.iter().find(|x| x["key"].as_str() == Some(&v.address)).and_then(|x| x["weight"].as_u64())).unwrap_or(0));
     let rot_w = acct["signers"].as_array().and_then(|s| s.iter().find(|x| x["key"].as_str() == rot.as_deref()).and_then(|x| x["weight"].as_u64())).unwrap_or(0);
@@ -919,7 +919,7 @@ fn draft_view(title: &str, from: &str, to: &str, amount: &str, asset: &str, fee:
     json!({"title": title, "from": from, "to": to, "amount": amount, "asset": asset, "fee": fee, "total_algo": "", "signature": signature, "warnings": warnings, "txn_count": count})
 }
 
-fn sig_label(ch: Chain, u: Use, alg: Option<&str>) -> String {
+pub(crate) fn sig_label(ch: Chain, u: Use, alg: Option<&str>) -> String {
     let a = match (ch, alg) {
         (Chain::Xrp, Some("secp")) => "secp256k1",
         (Chain::Hbar, Some("secp")) => "ECDSA secp256k1",
@@ -931,7 +931,7 @@ fn sig_label(ch: Chain, u: Use, alg: Option<&str>) -> String {
     }
 }
 
-fn now_secs() -> u64 {
+pub(crate) fn now_secs() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
@@ -1606,12 +1606,12 @@ pub async fn chain_prepare_rotate(st: State<'_, AppState>, id: String) -> R<Valu
 //  podpis i wysyłka
 // =====================================================================
 
-fn rec_keys(p: &Payload, account_id: &str) -> R<Keys> {
+pub(crate) fn rec_keys(p: &Payload, account_id: &str) -> R<Keys> {
     let rec = p.accounts.iter().find(|a| a.id == account_id).ok_or("Konto zniknęło z sejfu")?;
     chains::keys_of(rec)
 }
 
-fn xlm_seed(k: &Keys, u: Use) -> R<&SecretBuf> {
+pub(crate) fn xlm_seed(k: &Keys, u: Use) -> R<&SecretBuf> {
     match (k, u) {
         (Keys::Xlm { main, .. }, Use::Main) => Ok(main),
         (Keys::Xlm { rot: Some(r), .. }, Use::Rot) => Ok(r),
@@ -1627,7 +1627,7 @@ fn xrp_key(k: &Keys, u: Use) -> R<&xrp::XKey> {
     }
 }
 
-fn hbar_key(k: &Keys, u: Use) -> R<&hbar::HKey> {
+pub(crate) fn hbar_key(k: &Keys, u: Use) -> R<&hbar::HKey> {
     match (k, u) {
         (Keys::Hbar { main, .. }, Use::Main) => Ok(main),
         (Keys::Hbar { rot, .. }, Use::Rot) => Ok(rot),
@@ -1656,7 +1656,7 @@ fn ada_witnesses(acct: &ada::Acct, hash: &[u8; 32], signers: &[[u8; 28]]) -> R<V
         .collect()
 }
 
-fn xdc_key(k: &Keys) -> R<&evm::EKey> {
+pub(crate) fn xdc_key(k: &Keys) -> R<&evm::EKey> {
     match k {
         Keys::Xdc { main } => Ok(main),
         _ => Err("Zły typ klucza".into()),

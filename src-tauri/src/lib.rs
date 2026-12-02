@@ -6,6 +6,7 @@
 //! i natychmiast zerowane.
 
 mod algo;
+mod bridge;
 #[cfg(test)]
 mod audit_tests;
 mod chains;
@@ -14,6 +15,7 @@ mod extgroup;
 mod hardening;
 mod multichain;
 mod net;
+mod qr;
 mod quick;
 mod secure;
 mod swap;
@@ -78,6 +80,8 @@ struct AppState {
     htok: Mutex<HashMap<String, (String, u32, String)>>,
     /// przejrzane żądania dAppów (sieci inne niż Algorand)
     wcx: Mutex<HashMap<String, multichain::WcPending>>,
+    /// wyceny przelewów przez mosty (przed podpisem)
+    bdrafts: Mutex<HashMap<String, bridge::Draft>>,
 }
 
 struct QuoteDraft {
@@ -173,6 +177,7 @@ fn clear_drafts(st: &AppState) {
     st.wcx.lock().unwrap().clear();
     st.quotes.lock().unwrap().clear();
     st.swaps.lock().unwrap().clear();
+    st.bdrafts.lock().unwrap().clear();
 }
 
 fn check_backoff(st: &AppState) -> R<()> {
@@ -1169,6 +1174,10 @@ async fn set_settings(st: State<'_, AppState>, settings: net::NodeSettings) -> R
             return Err("Ten węzeł nie należy do IOTA MainNet".into());
         }
     }
+    net::validate_url(&settings.soroban_rpc_url)?;
+    if !settings.soroban_rpc_url.is_empty() {
+        chains::soroban::check_network(&probe).await?;
+    }
     net::validate_url(&settings.koios_url)?;
     if settings.koios_api_key.len() > 2000 || !settings.koios_api_key.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)) {
         return Err("Klucz API Koios ma postać tokenu (litery, cyfry, . _ -)".into());
@@ -1915,6 +1924,44 @@ async fn wc_sign(app: tauri::AppHandle, st: State<'_, AppState>, id: String, pas
     Ok(())
 }
 
+// =====================================================================
+//  Skanowanie kodów QR
+// =====================================================================
+
+/// Otwiera krótkie okno, w którym WebView może dostać obraz z kamery.
+#[tauri::command]
+fn qr_arm(st: State<AppState>) -> R<()> {
+    touch(&st)?;
+    qr::arm();
+    Ok(())
+}
+
+#[tauri::command]
+fn qr_disarm() {
+    qr::disarm();
+}
+
+/// Klatka w skali szarości jako surowe bajty (nagłówki x-w, x-h) -> treść kodu albo null.
+#[tauri::command]
+fn qr_frame(st: State<AppState>, request: tauri::ipc::Request<'_>) -> R<Option<String>> {
+    touch(&st)?;
+    if !qr::camera_allowed() {
+        return Err("Skanowanie wygasło – uruchom je ponownie".into());
+    }
+    let tauri::ipc::InvokeBody::Raw(px) = request.body() else {
+        return Err("Nieprawidłowa klatka obrazu".into());
+    };
+    let dim = |k: &str| request.headers().get(k).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<usize>().ok()).ok_or("Nieprawidłowa klatka obrazu".to_string());
+    qr::decode_gray(dim("x-w")?, dim("x-h")?, px)
+}
+
+/// Rozpoznaje zeskanowaną treść: link WalletConnect (chain = null) albo adres sieci `chain`.
+#[tauri::command]
+fn qr_parse(st: State<AppState>, text: String, chain: Option<String>) -> R<qr::Scanned> {
+    touch(&st)?;
+    qr::classify(&text, chain.as_deref())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     hardening::init();
@@ -1932,6 +1979,25 @@ pub fn run() {
                 .ok()
                 .and_then(|b| serde_json::from_slice(&b).ok())
                 .unwrap_or_default();
+            // Okno budowane w kodzie (w tauri.conf.json: "create": false), żeby rdzeń
+            // decydował o uprawnieniach WebView: kamera tylko w trakcie skanowania QR,
+            // mikrofon, lokalizacja, powiadomienia i zrzut ekranu – zawsze odmowa.
+            let cfg = app.config().app.windows.first().cloned().ok_or("brak konfiguracji okna")?;
+            let win = tauri::WebviewWindowBuilder::from_config(app.handle(), &cfg)?
+                .on_permission_request(|_wv, kind| qr::permission(&kind))
+                .build()?;
+            #[cfg(target_os = "linux")]
+            {
+                // WebKitGTK domyślnie wyłącza getUserMedia – włączamy (dostęp i tak bramkuje qr::permission)
+                let _ = win.with_webview(|wv| {
+                    use webkit2gtk::{SettingsExt, WebViewExt};
+                    if let Some(s) = wv.inner().settings() {
+                        s.set_enable_media_stream(true);
+                    }
+                });
+            }
+            #[cfg(not(target_os = "linux"))]
+            let _ = &win;
             let w = wc::Wc::new(&dir);
             w.set_project(&settings.wc_project_id);
             app.manage(AppState {
@@ -1946,6 +2012,7 @@ pub fn run() {
                 hids: Mutex::new(HashMap::new()),
                 htok: Mutex::new(HashMap::new()),
                 wcx: Mutex::new(HashMap::new()),
+                bdrafts: Mutex::new(HashMap::new()),
             });
             Ok(())
         })
@@ -1960,7 +2027,9 @@ pub fn run() {
             multichain::chain_add, multichain::chain_import_preview, multichain::chain_info, multichain::chain_history,
             multichain::chain_prepare_send, multichain::chain_prepare_trust, multichain::chain_prepare_rotate,
             multichain::chain_confirm, multichain::tokens_list, multichain::token_lookup, multichain::token_add,
-            multichain::token_remove, multichain::qr_svg, multichain::chain_validate
+            multichain::token_remove, multichain::qr_svg, multichain::chain_validate,
+            qr_arm, qr_disarm, qr_frame, qr_parse,
+            bridge::bridge_routes, bridge::bridge_quote, bridge::bridge_start, bridge::bridge_list, bridge::bridge_refresh, bridge::bridge_claim
         ])
         .run(tauri::generate_context!())
         .expect("error while running Bastion");

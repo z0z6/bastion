@@ -92,6 +92,23 @@
       : chain === 'hbar' ? [{ chain, key: '0.0.456858', code: 'USDC', name: 'USD Coin (Circle)', decimals: 6, verified: true }, { chain, key: '0.0.834116', code: 'HBARX', name: 'Stader HBARX', decimals: 8, verified: true }, { chain, key: '0.0.731861', code: 'SAUCE', name: 'SaucerSwap', decimals: 6, verified: true }, { chain, key: '0.0.1460200', code: 'XSAUCE', name: 'token HTS', decimals: 6, verified: false }]
       : CI[{ xlm: 'x1', xrp: 'r1', xdc: 'e1', iota: 'i1', ada: 'c1' }[chain] || 'r1'].tokens.map((t) => ({ chain, key: t.key, code: t.code, name: t.name, decimals: 7, verified: true })),
     qr_svg: () => R.receive_qr(),
+    bridge_routes: () => [
+      { id: 'usdc_xlm_xdc', from: 'xlm', to: 'xdc', token: 'USDC', protocol: 'Circle CCTP', eta: 'kilka minut + odbiór na XDC', steps: 3 },
+      { id: 'usdc_xdc_xlm', from: 'xdc', to: 'xlm', token: 'USDC', protocol: 'Circle CCTP', eta: 'kilka–kilkanaście minut + odbiór na Stellar', steps: 3 },
+      { id: 'usdt0_xlm_hbar', from: 'xlm', to: 'hbar', token: 'USDT0', protocol: 'LayerZero OFT (Tether)', eta: 'zwykle 1–5 minut, dostawa automatyczna', steps: 1 },
+      { id: 'usdt0_hbar_xlm', from: 'hbar', to: 'xlm', token: 'USDT0', protocol: 'LayerZero OFT (Tether)', eta: 'zwykle 1–5 minut, dostawa automatyczna', steps: 1 },
+    ],
+    bridge_list: () => [
+      { id: 'b1', route: 'usdc_xlm_xdc', created: 1764590000, amount: '250', status: 'ready', src_tx: 'ab12', dst_address: 'xdc5aAeb…' },
+      { id: 'b2', route: 'usdt0_xlm_hbar', created: 1764580000, amount: '40', status: 'sent', src_tx: 'cd34', dst_address: '0.0.4242424' },
+      { id: 'b3', route: 'usdc_xdc_xlm', created: 1764500000, amount: '12.5', status: 'done', src_tx: '0xef56', dst_address: 'GDRX…' },
+    ],
+    bridge_refresh: ({ id }) => ({ id, status: 'sent' }),
+    bridge_quote: ({ route, amount }) => ({ draft_id: 'bq1', route, token: route.startsWith('usdc') ? 'USDC' : 'USDT0', send: amount + ' USDC', receive: amount + ' USDC',
+      fees: 'opłata Circle 0 USDC (maks.) + opłaty sieci ~0,1–0,5 XLM i odbiór na XDC',
+      steps: ['Przyzwolenie USDC dla kontraktu Circle (Stellar)', 'Spalenie USDC (Stellar)', 'Atestacja Circle', 'Odbiór USDC na XDC (osobny podpis)'],
+      lines: [['Trasa', 'Stellar → XDC · Circle CCTP (natywny USDC)'], ['Z konta', 'Stellar · GDRXE2…SUJUJ6'], ['Na konto', 'XDC · xdc5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed']],
+      warnings: [], eta: 'Atestacja Circle: zwykle kilka minut. Potem odbierasz środki w sieci docelowej (drugi podpis).' }),
   };
   window.__BASTION_MOCK__ = (cmd, args) => new Promise((res, rej) => setTimeout(() => { const f = R[cmd]; f ? res(f(args)) : rej('mock: ' + cmd); }, 30));
 })();

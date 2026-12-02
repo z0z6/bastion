@@ -52,6 +52,9 @@ pub struct NodeSettings {
     /// klucz API Koios (opcjonalny – wyższe limity)
     #[serde(default)]
     pub koios_api_key: String,
+    /// własny węzeł Stellar RPC (Soroban) – mosty CCTP i USDT0
+    #[serde(default)]
+    pub soroban_rpc_url: String,
 }
 
 pub fn validate_url(u: &str) -> Result<(), String> {

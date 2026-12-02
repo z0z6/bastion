@@ -364,6 +364,93 @@ pub fn call_transfer(to: &[u8; 20], amount: &[u8; 32]) -> Vec<u8> {
     d
 }
 
+// ---------------- ABI (krotki z polami dynamicznymi) ----------------
+
+/// Wartość ABI: słowo statyczne, `bytes` (dynamiczne) albo krotka.
+#[derive(Clone, Debug)]
+pub enum Abi {
+    W([u8; 32]),
+    B(Vec<u8>),
+    T(Vec<Abi>),
+}
+
+pub fn abi_u(v: u128) -> Abi {
+    Abi::W(u256_from_u128(v))
+}
+pub fn abi_addr(a: &[u8; 20]) -> Abi {
+    let mut w = [0u8; 32];
+    w[12..].copy_from_slice(a);
+    Abi::W(w)
+}
+
+fn abi_dyn(a: &Abi) -> bool {
+    match a {
+        Abi::W(_) => false,
+        Abi::B(_) => true,
+        Abi::T(xs) => xs.iter().any(abi_dyn),
+    }
+}
+
+fn abi_head_len(a: &Abi) -> usize {
+    match a {
+        _ if abi_dyn(a) => 32,
+        Abi::T(xs) => xs.iter().map(abi_head_len).sum(),
+        _ => 32,
+    }
+}
+
+fn abi_static(a: &Abi, out: &mut Vec<u8>) {
+    match a {
+        Abi::W(w) => out.extend_from_slice(w),
+        Abi::T(xs) => xs.iter().for_each(|x| abi_static(x, out)),
+        Abi::B(_) => unreachable!(),
+    }
+}
+
+/// Kodowanie listy argumentów (krotki) wg specyfikacji ABI Solidity.
+pub fn abi_encode(items: &[Abi]) -> Vec<u8> {
+    let head_len: usize = items.iter().map(abi_head_len).sum();
+    let mut head = Vec::with_capacity(head_len);
+    let mut tail = Vec::new();
+    for a in items {
+        if abi_dyn(a) {
+            head.extend_from_slice(&u256_from_u128((head_len + tail.len()) as u128));
+            match a {
+                Abi::B(b) => {
+                    tail.extend_from_slice(&u256_from_u128(b.len() as u128));
+                    tail.extend_from_slice(b);
+                    tail.extend(std::iter::repeat(0u8).take((32 - b.len() % 32) % 32));
+                }
+                Abi::T(xs) => tail.extend(abi_encode(xs)),
+                Abi::W(_) => unreachable!(),
+            }
+        } else {
+            abi_static(a, &mut head);
+        }
+    }
+    head.extend(tail);
+    head
+}
+
+pub fn selector(sig: &str) -> [u8; 4] {
+    keccak(&[sig.as_bytes()])[..4].try_into().unwrap()
+}
+
+pub fn abi_call(sig: &str, items: &[Abi]) -> Vec<u8> {
+    let mut v = selector(sig).to_vec();
+    v.extend(abi_encode(items));
+    v
+}
+
+/// i-te słowo wyniku jako u128 (None, gdy nie mieści się w u128).
+pub fn ret_u128(data: &[u8], i: usize) -> Option<u128> {
+    word(data, i).and_then(|w| u256_to_u128(&w))
+}
+
+pub fn ret_word(data: &[u8], i: usize) -> Option<[u8; 32]> {
+    word(data, i)
+}
+
 fn word(data: &[u8], i: usize) -> Option<[u8; 32]> {
     data.get(4 + 32 * i..4 + 32 * (i + 1)).map(|w| w.try_into().unwrap())
 }

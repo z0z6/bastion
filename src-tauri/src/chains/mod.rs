@@ -16,6 +16,7 @@ pub mod hbar;
 pub mod iota;
 pub mod keys;
 pub mod proto;
+pub mod soroban;
 pub mod xlm;
 pub mod xrp;
 pub mod xrp_codec;
@@ -204,12 +205,16 @@ pub fn curated() -> Vec<Token> {
         t("algo", "1134696561", "xALGO", "Folks Finance Staked ALGO", 6),
         t("algo", "312769", "USDt", "Tether USD", 6),
         t("xlm", "USDC-GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN", "USDC", "USD Coin (Circle)", 7),
+        // USDT0 (Tether, LayerZero OFT) – emitent z docs.usdt0.to; SAC CBSJZEIO… zgodny z wyliczonym z aktywa
+        t("xlm", "USDT0-GATISXX6BZ6NC7IKQBY37CJD4SOZL3CYZJWXEDG6JVIY4WBS6KXJHN6Q", "USDT0", "USDT0 (Tether, LayerZero)", 7),
         t("xlm", "VELO-GDM4RQUQQUVSKQA7S6EM7XBZP3FCGH4Q7CL6TABQ7B2BEJ5ERARM2M5M", "VELO", "Velo", 7),
         t("xlm", "SHX-GDSTRSHXHGJ7ZIVRBXEYE5Q74XUVCUSEKEBR7UCHEUUEK72N7I7KJ6JH", "SHX", "Stronghold", 7),
         t("xlm", "AQUA-GBNZILSTVQZ4R7IKQDGHYGY2QXL5QOFJYQMXPKWRRM5PAV7Y4M67AQUA", "AQUA", "Aquarius", 7),
         t("xrp", "524C555344000000000000000000000000000000.rMxCKbEDwqr76QuheSUMdEGf4B9xJ8m5De", "RLUSD", "Ripple USD", 15),
         t("xrp", "USD.rGm7WCVp9gb4jZHWTEtGUr4dd74z2XuWhE", "USDC", "USD Coin (Circle)", 15),
         t("hbar", "0.0.456858", "USDC", "USD Coin (Circle)", 6),
+        // USDT0 (Tether, LayerZero OFT) – token HTS 0x…9Ce723 z docs.usdt0.to
+        t("hbar", "0.0.10282787", "USDT0", "USDT0 (Tether, LayerZero)", 6),
         t("hbar", "0.0.834116", "HBARX", "Stader HBARX", 8),
         t("hbar", "0.0.731861", "SAUCE", "SaucerSwap", 6),
         t("xdc", "0xfA2958CB79b0491CC627c1557F441eF849Ca8eb1", "USDC", "USD Coin (Circle)", 6),
