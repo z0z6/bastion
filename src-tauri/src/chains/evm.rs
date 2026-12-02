@@ -419,7 +419,7 @@ pub fn abi_encode(items: &[Abi]) -> Vec<u8> {
                 Abi::B(b) => {
                     tail.extend_from_slice(&u256_from_u128(b.len() as u128));
                     tail.extend_from_slice(b);
-                    tail.extend(std::iter::repeat(0u8).take((32 - b.len() % 32) % 32));
+                    tail.extend(std::iter::repeat_n(0u8, (32 - b.len() % 32) % 32));
                 }
                 Abi::T(xs) => tail.extend(abi_encode(xs)),
                 Abi::W(_) => unreachable!(),

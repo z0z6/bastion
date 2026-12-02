@@ -4,7 +4,7 @@
 //!   przyznawany TYLKO przez krótką chwilę po kliknięciu „Skanuj” (`qr_arm`) –
 //!   obsługę uprawnień ustawia `run()` (on_permission_request). Mikrofon,
 //!   lokalizacja, powiadomienia i przechwytywanie ekranu są zawsze odrzucane.
-//! * Klatki (skala szarości) dekoduje rdzeń – `rqrr`, czysty Rust, bez usług
+//! * Klatki (skala szarości) dekoduje rdzeń – `rxing` (port ZXing), czysty Rust, bez usług
 //!   Google i bez wysyłania obrazu gdziekolwiek.
 //! * Treść kodu klasyfikuje i weryfikuje rdzeń: link WalletConnect albo adres
 //!   (z URI płatności: ARC-26, SEP-7, EIP-681, CIP-13, XRPL `dt`). Kwota z kodu
@@ -61,19 +61,42 @@ pub fn frame_bytes(body: &tauri::ipc::InvokeBody) -> Result<std::borrow::Cow<'_,
 }
 
 /// Dekoduje kod QR z klatki w skali szarości (1 bajt na piksel, wiersz po wierszu).
+///
+/// Dekoder: `rxing` (port ZXing, czysty Rust). Kody WalletConnect z AppKit (Reown) mają okrągłe
+/// znaczniki pozycji, moduły-kropki i logo w środku – `rqrr` ich w ogóle nie znajduje.
+/// Najpierw pełna klatka, potem zmniejszona o połowę (uśrednienie zlewa kropki w moduły).
 pub fn decode_gray(w: usize, h: usize, px: &[u8]) -> Result<Option<String>, String> {
     if w < 32 || h < 32 || w > MAX_SIDE || h > MAX_SIDE || w.checked_mul(h) != Some(px.len()) {
         return Err("Nieprawidłowa klatka obrazu".into());
     }
-    let mut img = rqrr::PreparedImage::prepare_from_greyscale(w, h, |x, y| px[y * w + x]);
-    for g in img.detect_grids() {
-        if let Ok((_, text)) = g.decode() {
-            if !text.is_empty() && text.len() <= MAX_TEXT {
-                return Ok(Some(text));
+    if let Some(t) = rxing_decode(px.to_vec(), w, h) {
+        return Ok(Some(t));
+    }
+    if w >= 128 && h >= 128 {
+        let (hw, hh) = (w / 2, h / 2);
+        let mut half = vec![0u8; hw * hh];
+        for y in 0..hh {
+            for x in 0..hw {
+                let (a, b) = (2 * y * w + 2 * x, (2 * y + 1) * w + 2 * x);
+                half[y * hw + x] = ((px[a] as u16 + px[a + 1] as u16 + px[b] as u16 + px[b + 1] as u16) / 4) as u8;
             }
+        }
+        if let Some(t) = rxing_decode(half, hw, hh) {
+            return Ok(Some(t));
         }
     }
     Ok(None)
+}
+
+fn rxing_decode(px: Vec<u8>, w: usize, h: usize) -> Option<String> {
+    use rxing::common::HybridBinarizer;
+    use rxing::{BinaryBitmap, DecodeHintValue, DecodeHints, Luma8LuminanceSource, Reader};
+    let src = Luma8LuminanceSource::new(px, w as u32, h as u32).ok()?;
+    let mut bmp = BinaryBitmap::new(HybridBinarizer::new(src));
+    let hints = DecodeHints::default().with(DecodeHintValue::TryHarder(true));
+    let r = rxing::qrcode::QRCodeReader.decode_with_hints(&mut bmp, &hints).ok()?;
+    let text = r.getText();
+    (!text.is_empty() && text.len() <= MAX_TEXT).then(|| text.to_string())
 }
 
 #[derive(Serialize, Debug, PartialEq, Default)]
@@ -414,6 +437,98 @@ mod tests {
         let r = classify(&text, Some("xlm")).unwrap();
         println!("ROZPOZNANO: {:?}", r);
         assert_eq!(r.amount.as_deref(), Some("7.25"));
+    }
+
+    /// Kod w stylu AppKit (Reown) – tak wyglądają QR WalletConnect w większości dAppów:
+    /// okrągłe znaczniki pozycji, moduły jako kropki łączone w pionowe kreski, korekcja Q,
+    /// wyczyszczony środek z logo. Odwzorowanie wg @reown/appkit-ui (utils/QrCode.js).
+    fn appkit_frame(text: &str, cell: f32, pad: usize) -> (usize, Vec<u8>) {
+        let code = qrcode::QrCode::with_error_correction_level(text.as_bytes(), qrcode::EcLevel::Q).unwrap();
+        let n = code.width();
+        let dark = |x: usize, y: usize| code[(x, y)] == qrcode::Color::Dark;
+        let size = (n as f32 * cell) as usize + 2 * pad;
+        let mut px = vec![255u8; size * size];
+        let finder = |x: usize, y: usize| (x < 7 && y < 7) || (x >= n - 7 && y < 7) || (x < 7 && y >= n - 7);
+        let logo = ((n as f32 * cell / 4.0 + 25.0) / cell).floor();
+        let (ms, me) = (n as f32 / 2.0 - logo / 2.0, n as f32 / 2.0 + logo / 2.0 - 1.0);
+        let cleared = |x: usize, y: usize| (x as f32) > ms && (x as f32) < me && (y as f32) > ms && (y as f32) < me;
+        // zaokrąglony kwadrat (rx = 0.45 boku) – prawie koło
+        let rrect = |fx: f32, fy: f32, x0: f32, y0: f32, side: f32| {
+            let r = side * 0.45;
+            let dx = (fx - (x0 + side / 2.0)).abs() - (side / 2.0 - r);
+            let dy = (fy - (y0 + side / 2.0)).abs() - (side / 2.0 - r);
+            (dx.max(0.0).powi(2) + dy.max(0.0).powi(2)).sqrt() + dx.max(dy).min(0.0) <= r
+        };
+        let rad = cell / 2.5;
+        for py in 0..size {
+            for pxx in 0..size {
+                let (fx, fy) = (pxx as f32 - pad as f32, py as f32 - pad as f32);
+                let mut ink = false;
+                for (ox, oy) in [(0usize, 0usize), (n - 7, 0), (0, n - 7)] {
+                    let (x0, y0) = (ox as f32 * cell, oy as f32 * cell);
+                    let outer = rrect(fx, fy, x0, y0, 7.0 * cell);
+                    let hole = rrect(fx, fy, x0 + cell, y0 + cell, 5.0 * cell);
+                    ink |= (outer && !hole) || rrect(fx, fy, x0 + 2.0 * cell, y0 + 2.0 * cell, 3.0 * cell);
+                }
+                let (mx, my) = ((fx / cell).floor(), (fy / cell).floor());
+                if !ink && mx >= 0.0 && my >= 0.0 {
+                    let (mx, my) = (mx as usize, my as usize);
+                    for (x, y) in [(mx, my), (mx, my.wrapping_sub(1)), (mx, my + 1)] {
+                        if x >= n || y >= n || !dark(x, y) || finder(x, y) || cleared(x, y) {
+                            continue;
+                        }
+                        let (cx, cy) = ((x as f32 + 0.5) * cell, (y as f32 + 0.5) * cell);
+                        let near = (fx - cx).powi(2) + (fy - cy).powi(2) <= rad * rad;
+                        // pionowe połączenie z sąsiadem poniżej
+                        let joined = y + 1 < n && dark(x, y + 1) && !finder(x, y + 1) && !cleared(x, y + 1)
+                            && (fx - cx).abs() <= rad && fy >= cy && fy <= cy + cell;
+                        ink |= near || joined;
+                    }
+                }
+                px[py * size + pxx] = if ink { 0 } else { 255 };
+            }
+        }
+        // logo WalletConnect (niebieskie, luma ok. 140) na środku
+        let (l0, l1) = (size * 2 / 5, size * 3 / 5);
+        for y in l0..l1 {
+            for x in l0..l1 {
+                px[y * size + x] = 140;
+            }
+        }
+        (size, px)
+    }
+
+    #[test]
+    fn decode_appkit_walletconnect() {
+        let uri = "wc:7f6e504bfad60b485450578e05678ed3e8e8c4751d3c6160be17160d63ec90f9@2?relay-protocol=irn&symKey=587d5484ce2a2a6ee3ba1962fdd7e8588e06200c46823bd18fbd67def96ad303&expiryTimestamp=1733150000";
+        for cell in [9.0, 6.0, 4.5] {
+            let (side, px) = appkit_frame(uri, cell, 24);
+            let got = decode_gray(side, side, &px).unwrap();
+            assert_eq!(got.as_deref(), Some(uri), "komórka {cell}px");
+            assert_eq!(classify(got.as_deref().unwrap(), None).unwrap().kind, "wc");
+        }
+    }
+
+    #[test]
+    fn decoder_survives_noise() {
+        // śmieci z kamery nie mogą wywrócić aplikacji (panic = abort w release)
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        for side in [32usize, 97, 256, 640] {
+            let px: Vec<u8> = (0..side * side)
+                .map(|_| {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    if seed % 3 == 0 { 0 } else { (seed >> 32) as u8 }
+                })
+                .collect();
+            assert_eq!(decode_gray(side, side, &px).unwrap(), None);
+        }
+        let (side, mut px) = appkit_frame("wc:ab@2?relay-protocol=irn&symKey=00", 6.0, 12);
+        for (i, p) in px.iter_mut().enumerate() {
+            if i % 7 == 0 { *p = 255 - *p; }
+        }
+        let _ = decode_gray(side, side, &px).unwrap();
     }
 
     #[test]
