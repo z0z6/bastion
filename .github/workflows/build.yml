@@ -44,6 +44,7 @@ jobs:
           node wc.mjs /tmp/bastion_wc_vectors.json
           node chains.mjs /tmp/bastion_chain_vectors.json
           node chains_stage3.mjs /tmp/bastion_chain_vectors.json
+          node bridges.mjs /tmp/bastion_bridge_vectors.json
           node mock_relay.mjs > relay.log 2>&1 &
           sleep 1
           timeout 120 node dapp.mjs > dapp.log 2>&1 &
