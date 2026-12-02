@@ -1,0 +1,19 @@
+# artefakty budowania
+/src-tauri/target/
+/node_modules/
+/src-tauri/gen/android/
+/src-tauri/gen/apple/
+/out/
+/dist/
+
+# sekrety – nigdy do repozytorium
+*.jks
+*.keystore
+*.p12
+*.pem
+.env
+.env.*
+settings.json
+vault.bastion*
+walletconnect.json
+quick.json
