@@ -227,10 +227,11 @@ z sumami SHA-256 i atestacją pochodzenia (SLSA). Stały klucz podpisu APK: sekr
 `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`.
 
 ### Ikony sieci
-Ikony na przyciskach sieci pochodzą z CoinGecko i leżą w repo (`src/icons/net-*.png`) – aplikacja
-nie łączy się z CoinGecko w trakcie działania. Aby je pobrać lub odświeżyć: Actions → „icons” →
-Run workflow, a potem wgraj pliki z artefaktu `bastion-icons` do `src/icons/` (albo lokalnie
-`node tools/fetch-icons.mjs`). Bez plików przyciski pokazują kolorowe kropki.
+Ikony na przyciskach sieci pochodzą z CoinGecko. Build w GitHub Actions pobiera je sam (job `icons`,
+`tools/fetch-icons.mjs`) i dołącza do aplikacji jako pliki – aplikacja nie łączy się z CoinGecko
+w trakcie działania. Lokalnie przed `npx tauri dev` uruchom `node tools/fetch-icons.mjs`.
+Gdy CoinGecko nie odpowiada (limit zapytań), build przechodzi, a przyciski pokazują kolorowe kropki;
+pomaga sekret `COINGECKO_API_KEY` z darmowym kluczem „demo”.
 
 ## Opłaty i rezerwy
 
