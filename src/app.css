@@ -228,7 +228,7 @@ body.net-hbar{--orange-500:#0E9B5C;--orange-600:#0A7F4B;--orange-100:#CDEEDD;--o
 .netbar{display:flex;gap:5px;margin:0 0 10px;overflow-x:auto;scrollbar-width:none}
 .netbar::-webkit-scrollbar{display:none}
 .netbar .nb{flex:1 1 0;min-width:40px;height:42px;border-radius:var(--r-tile);border:1px solid var(--gray-200);background:#fff;color:var(--ink-900);font:600 11px var(--font);display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:0 3px;cursor:pointer;letter-spacing:.01em}
-.netbar .nb i{width:7px;height:7px;border-radius:50%;background:var(--net);display:block}
+.netbar .nb i{width:7px;height:7px;margin:4.5px 0;border-radius:50%;background:var(--net);display:block}
 .netbar .nb.on{background:var(--ink-900);border-color:var(--ink-900);color:#fff}
 .netbar .nb.on i{box-shadow:0 0 0 1.5px #fff}
 .row-item .ic.net-dot{background:var(--net);color:#fff}

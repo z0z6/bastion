@@ -1222,9 +1222,18 @@
   //  Sieci Stellar / XRPL / Hedera
   // =====================================================================
   /** Ikona sieci (src/icons/net-*.png); bez pliku – kolorowa kropka jak dotąd. */
+  // Logo z CoinGecko może być PNG, JPEG lub WebP (zależnie od projektu) – próbujemy po kolei
+  // i zapamiętujemy działające rozszerzenie; brak pliku = kolorowa kropka.
+  const ICON_EXT = ['png', 'jpg', 'webp'], iconExt = {};
   function netIcon(n) {
-    const img = h('img', { class: 'ni', alt: '', src: 'icons/net-' + n + '.png', draggable: 'false' });
-    img.addEventListener('error', () => img.replaceWith(h('i')), { once: true });
+    let k = iconExt[n] ?? 0;
+    if (k >= ICON_EXT.length) return h('i');
+    const img = h('img', { class: 'ni', alt: '', src: 'icons/net-' + n + '.' + ICON_EXT[k], draggable: 'false' });
+    img.addEventListener('error', () => {
+      iconExt[n] = ++k;
+      if (k < ICON_EXT.length) img.src = 'icons/net-' + n + '.' + ICON_EXT[k];
+      else img.replaceWith(h('i'));
+    });
     return img;
   }
   function netBar() {

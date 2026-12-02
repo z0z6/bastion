@@ -1,5 +1,5 @@
-Ikony sieci na górnym pasku: `net-algo.png`, `net-xlm.png`, `net-xrp.png`, `net-hbar.png`,
-`net-xdc.png`, `net-iota.png`, `net-ada.png`.
+Ikony sieci na górnym pasku: `net-<sieć>.png|jpg|webp` dla algo, xlm, xrp, hbar, xdc, iota, ada
+(format taki, w jakim projekt wgrał logo do CoinGecko – np. Stellar ma JPEG).
 
 Pobiera je `tools/fetch-icons.mjs` z CoinGecko – automatycznie przy każdym buildzie
 (job `icons` w `build.yml`), a lokalnie przed `npx tauri dev`: `node tools/fetch-icons.mjs`.
