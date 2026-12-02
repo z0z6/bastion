@@ -77,8 +77,23 @@ jobs:
       - name: npm audit (narzędzia budowania)
         run: npm audit --omit=optional --audit-level=high
 
+  icons:
+    # Ikony sieci z CoinGecko pobierane raz na build i wspólne dla Linuksa i Androida.
+    # Gdy CoinGecko nie odpowiada, build idzie dalej (w aplikacji zostają kolorowe kropki).
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with: { node-version: 22 }
+      - name: Pobierz ikony z CoinGecko
+        continue-on-error: true
+        env:
+          COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
+        run: node tools/fetch-icons.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: net-icons, path: src/icons/net-*.png, if-no-files-found: warn, retention-days: 7 }
   linux:
-    needs: test
+    needs: [test, icons]
     runs-on: ubuntu-22.04   # starszy glibc => AppImage działa na większości dystrybucji
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -109,6 +124,11 @@ jobs:
             echo "Próba $i nieudana – ponawiam"; sleep $((i * 15))
           done
           echo "::error::Nie udało się pobrać wtyczki GStreamer z GitHuba"; exit 1
+      - name: Ikony sieci (z joba icons)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with: { name: net-icons, path: src/icons }
+      - run: ls -l src/icons
       - run: npx tauri build --bundles deb,appimage
       - name: Zbierz artefakty
         run: |
@@ -120,7 +140,7 @@ jobs:
         with: { name: bastion-linux, path: out/* }
 
   android:
-    needs: test
+    needs: [test, icons]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -147,6 +167,11 @@ jobs:
       - name: Cargo.lock zgodny z Cargo.toml
         working-directory: src-tauri
         run: cargo metadata --locked --format-version 1 > /dev/null
+      - name: Ikony sieci (z joba icons)
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with: { name: net-icons, path: src/icons }
+      - run: ls -l src/icons
       - name: Generuj projekt Android
         run: npx tauri android init --ci
       - name: Utwardź manifest (bez kopii zapasowych, bez ruchu jawnym tekstem)
@@ -209,7 +234,7 @@ jobs:
       attestations: write
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { path: dist, merge-multiple: true }
+        with: { path: dist, pattern: "bastion-*", merge-multiple: true }
       - name: Atestacja pochodzenia (SLSA provenance)
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with: { subject-path: "dist/*.apk, dist/*.deb, dist/*.AppImage" }

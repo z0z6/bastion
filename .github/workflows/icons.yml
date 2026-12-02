@@ -1,7 +1,7 @@
 name: icons
 
-# Uruchamiane ręcznie (Actions → icons → Run workflow). Pobiera ikony sieci z CoinGecko
-# i udostępnia je jako artefakt „bastion-icons” – sprawdź je i wgraj do src/icons/.
+# Opcjonalne: build.yml pobiera ikony sam przy każdym buildzie. Ten workflow służy tylko
+# do podejrzenia ikon (artefakt „bastion-icons”) bez budowania całej aplikacji.
 # Nie zapisuje niczego w repozytorium (tylko odczyt).
 on:
   workflow_dispatch:
