@@ -1,0 +1,61 @@
+[package]
+name = "bastion-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+bastion-wallet = { path = "..", features = ["fuzzing"] }
+
+# Osobny workspace: fuzzer ma własny Cargo.lock i nie zmienia zależności aplikacji.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "algo_msgpack"
+path = "fuzz_targets/algo_msgpack.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ada_tx"
+path = "fuzz_targets/ada_tx.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "hbar_tx"
+path = "fuzz_targets/hbar_tx.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "xlm_envelope"
+path = "fuzz_targets/xlm_envelope.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "json_requests"
+path = "fuzz_targets/json_requests.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "qr"
+path = "fuzz_targets/qr.rs"
+test = false
+doc = false
+bench = false

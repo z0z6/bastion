@@ -140,6 +140,10 @@
       throw new Error(m);
     }
   }
+  // Schowek widzą inne aplikacje. Po 60 s Bastion czyści go, ale tylko jeśli nadal
+  // jest w nim to, co sam skopiował – nigdy nie kasuje cudzej zawartości na ślepo
+  // (gdy system nie pozwala odczytać schowka, zostaje bez zmian).
+  let clipTimer = null;
   async function copy(text, what = 'Skopiowano') {
     try {
       await navigator.clipboard.writeText(text);
@@ -151,6 +155,12 @@
       ta.remove();
     }
     toast(what);
+    clearTimeout(clipTimer);
+    clipTimer = setTimeout(async () => {
+      try {
+        if ((await navigator.clipboard.readText()) === text) await navigator.clipboard.writeText('');
+      } catch (_) { /* brak dostępu do schowka */ }
+    }, 60000);
   }
   function busy(btn, on, label) {
     if (!btn) return;
@@ -823,8 +833,31 @@
   security.nav = true;
   const kv = (k, v, cls) => h('div', { class: 'kv' }, h('span', { text: k }), h('b', { class: cls || '', text: v }));
 
+  /* Klucz docelowy dla konta Ed25519: z tej samej frazy (zgodnie z Pera) albo nowy,
+     z własną frazą. Nowy chroni także przed wyciekiem starej frazy. */
+  function chooseRekeyMode() {
+    return new Promise((resolve) => {
+      let picked = null;
+      const pick = (v) => { picked = v; closeSheet(); };
+      const el = sheet(h('h2', { class: 'title', text: 'Który klucz Falcon?' }),
+        h('p', { class: 'lead', text: 'Oba warianty chronią konto przed komputerem kwantowym. Różnią się tym, co się stanie, jeśli Twoja obecna fraza kiedyś wycieknie.' }),
+        h('button', { class: 'pill dark block', onclick: () => pick('fresh') }, sparkle(), 'Nowa fraza (bezpieczniej)'),
+        h('p', { class: 'note', text: 'Nowy, losowy klucz z własną frazą 25 słów do zapisania. Po rekey stara fraza nie ma już władzy nad środkami – nawet jeśli leżała latami w innym portfelu.' }),
+        h('button', { class: 'pill line block', onclick: () => pick('same') }, 'Ta sama fraza 25 słów'),
+        h('p', { class: 'note', text: 'Wygodniej: kopia zapasowa się nie zmienia, zgodnie z Pera. Kto pozna tę frazę, nadal może wydać środki.' }),
+        h('button', { class: 'pill line block', onclick: () => pick(null) }, 'Anuluj'));
+      el._onClose = () => resolve(picked);
+    });
+  }
+
   async function rekeyFlow(btn) {
     const a = cur();
+    let fresh = false;
+    if (a.kind === 'ed25519' && (!S.info || S.info.protection === 'classic')) {
+      const mode = await chooseRekeyMode();
+      if (!mode) return;
+      fresh = mode === 'fresh';
+    }
     const p = await promptPassword('Przejdź na natywny Falcon', 'Klucz Falcon trafia do sejfu, zanim cokolwiek pójdzie do sieci. Potem jedna transakcja rekey. Adres konta i środki się nie zmieniają.', 'Dalej');
     if (!p) return;
     busy(btn, true, 'Przygotowanie…');
@@ -839,7 +872,7 @@
       }
     };
     try {
-      const r = await call('rekey_begin', { password: p, id: a.id });
+      const r = await call('rekey_begin', { password: p, id: a.id, fresh });
       S.accounts = await call('accounts');
       busy(btn, false);
       if (!r.words.length) return next();

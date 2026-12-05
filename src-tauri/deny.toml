@@ -1,0 +1,26 @@
+# cargo-deny: `cargo deny check bans sources` (job „audit” w build.yml).
+# Znane podatności sprawdza tam `cargo audit`.
+# https://embarkstudios.github.io/cargo-deny/
+
+[graph]
+all-features = false
+
+[advisories]
+version = 2
+yanked = "deny"
+ignore = [
+  # tylko backend AVX-512 curve25519-dalek 4.x na nightly – budujemy na stable
+  { id = "RUSTSEC-2026-0620", reason = "dotyczy wyłącznie backendu AVX-512 na nightly" },
+]
+
+[bans]
+# Kilka wersji tego samego crate'a jest dziś nieuniknione (tauri, reqwest).
+multiple-versions = "allow"
+wildcards = "warn"
+allow-wildcard-paths = true
+
+[sources]
+# Wyłącznie crates.io: żadnych zależności z obcych rejestrów ani prosto z Gita.
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

@@ -1,0 +1,64 @@
+Wzmocnienie bezpieczeństwa Bastionu – etap 1 planu („Bastion i Szept – plan wzmocnienia bezpieczeństwa”).
+Skopiuj zawartość folderu bastion/ do repo, nadpisując pliki. Żaden plik nie jest usuwany.
+
+CO SIĘ ZMIENIA
+1. Rekey konta Ed25519 na Falcon: wybór „Nowa fraza (bezpieczniej)” albo „Ta sama fraza 25 słów”.
+   Nowa fraza = nowy losowy klucz Falcon; po rekey stara fraza (np. z Pera) nie ma władzy nad
+   środkami. Rdzeń odmawia nowej frazy, gdy konto jest już przekluczone (sprawdza auth-addr
+   w sieci), więc nie da się odciąć portfela od konta.
+2. Licznik błędnych haseł zapisany na dysku (lockout.rs): restart aplikacji nie zeruje blokady;
+   cofnięty zegar nie zablokuje portfela dłużej niż ~21 min.
+3. Hasło w rdzeniu jako Zeroizing<String> w open_vault/save_vault (czyszczone z pamięci).
+   Pola haseł w interfejsie były już czyszczone przez closeSheet() – bez zmian.
+4. Schowek: po 60 s czyszczony, jeśli nadal zawiera to, co skopiował Bastion (cudzej zawartości
+   nigdy nie kasuje; gdy system nie pozwala odczytać schowka, nic nie robi).
+5. Falcon (C): workflow falcon-sanitize.yml – porównanie falcon-c/ z algorand/falcon na commicie
+   z UPSTREAM_COMMIT oraz test pod ASan + UBSan dla ścieżki ARM i x86
+   (tests/falcon_sanitize/falcon_sanitize.c).
+   Sprawdzone przed wysłaniem: wszystkie 16 plików C jest bajt w bajt zgodnych z upstreamem,
+   test przechodzi pod gcc + ASan + UBSan na obu ścieżkach. UBSan zgłasza na x86 celowy
+   odczyt uint64_t bez wyrównania w upstreamie (inner.h, prng_get_u64) – x86 obsługuje to
+   sprzętowo, telefony (ARM) używają odczytu bajt po bajcie; stąd osobne ustawienia.
+6. Fuzzing: src-tauri/fuzz (6 celów: msgpack Algorand + kanoniczność, CBOR Cardano, protobuf
+   Hedera, XDR Stellar/Soroban, JSON EVM/EIP-712/XRPL, QR) i workflow fuzz.yml (co tydzień
+   i na żądanie). Wejścia w lib.rs (moduł fuzzing) kompilują się tylko z funkcją „fuzzing”.
+7. Job audit: dodatkowo cargo deny (tylko crates.io, wycofane wersje) – src-tauri/deny.toml.
+8. SECURITY.md, README zaktualizowane.
+
+PLIKI
+[ZMIENIONY] .github/workflows/build.yml
+[ZMIENIONY] README.md
+[ZMIENIONY] src-tauri/Cargo.toml
+[ZMIENIONY] src-tauri/src/lib.rs
+[ZMIENIONY] src/app.js
+[NOWY]      .github/workflows/falcon-sanitize.yml
+[NOWY]      .github/workflows/fuzz.yml
+[NOWY]      SECURITY.md
+[NOWY]      src-tauri/deny.toml
+[NOWY]      src-tauri/fuzz/.gitignore
+[NOWY]      src-tauri/fuzz/Cargo.toml
+[NOWY]      src-tauri/fuzz/README.md
+[NOWY]      src-tauri/fuzz/fuzz_targets/ada_tx.rs
+[NOWY]      src-tauri/fuzz/fuzz_targets/algo_msgpack.rs
+[NOWY]      src-tauri/fuzz/fuzz_targets/hbar_tx.rs
+[NOWY]      src-tauri/fuzz/fuzz_targets/json_requests.rs
+[NOWY]      src-tauri/fuzz/fuzz_targets/qr.rs
+[NOWY]      src-tauri/fuzz/fuzz_targets/xlm_envelope.rs
+[NOWY]      src-tauri/src/lockout.rs
+[NOWY]      src-tauri/tests/falcon_sanitize/falcon_sanitize.c
+
+WAŻNE PRZED SCALENIEM
+- Kod Rust NIE był kompilowany w środowisku, w którym powstał. Pliki parsują się (rustfmt),
+  nowych zależności nie ma (Cargo.lock bez zmian; funkcja „fuzzing” nie dokłada crate'ów).
+  JS przeszedł `node --check`. Pierwszą weryfikacją jest CI: wrzuć zmiany jako pull request.
+- Nowe testy: src-tauri/src/lockout.rs (3 testy) – uruchamia je istniejący `cargo test --lib`.
+- Fuzz crate ma osobny workspace i własny Cargo.lock (ignorowany w .gitignore). Pierwsze
+  uruchomienie fuzz.yml może wymagać drobnej poprawki builda (tauri + sanitizer) – workflow
+  nie blokuje wydań.
+- Sprawdź ręcznie: rekey konta Ed25519 z nową frazą na małej kwocie, potem „Pokaż frazę”
+  powinno pokazać osobno frazę Algorand i nową frazę Falcon.
+
+USTAWIENIA GITHUBA (ręcznie)
+- Settings → Code security → Private vulnerability reporting: Enable.
+- Settings → Branches → reguła dla main: Require a pull request, Require status checks
+  (test, linux, android), Require signed commits.

@@ -13,6 +13,7 @@ mod chains;
 mod falcon;
 mod extgroup;
 mod hardening;
+mod lockout;
 mod multichain;
 mod net;
 mod qr;
@@ -22,6 +23,77 @@ mod swap;
 mod vault;
 mod wallet;
 mod wc;
+
+/// Wejścia dla fuzzera (`src-tauri/fuzz`, `cargo fuzz`). Kompilowane tylko z funkcją
+/// `fuzzing`, więc nie zmieniają aplikacji. Każda funkcja dostaje dowolne bajty: parser
+/// może odmówić, ale nie może spanikować, zawiesić się ani zaalokować bez granic.
+#[cfg(feature = "fuzzing")]
+#[doc(hidden)]
+pub mod fuzzing {
+    use crate::algo::msgpack;
+    use crate::chains::{ada, evm, hbar, proto, soroban, xlm, xrp};
+    use data_encoding::BASE64;
+
+    /// msgpack Algorand: kodowanie kanoniczne jest stabilne. Portfel podpisuje surowe
+    /// bajty tylko wtedy, gdy `decode(raw).encode() == raw` (extgroup.rs), więc
+    /// kodowanie zdekodowanej wartości musi dać się zdekodować i dać te same bajty.
+    pub fn algo_msgpack(data: &[u8]) {
+        if let Ok(d) = msgpack::decode(data) {
+            let e = d.encode();
+            let again = msgpack::decode(&e).expect("kodowanie kanoniczne nie daje się zdekodować");
+            assert_eq!(again.encode(), e, "kodowanie kanoniczne nie jest stabilne");
+        }
+        let _ = crate::extgroup::decode_txn(&BASE64.encode(data));
+    }
+
+    /// Transakcje Cardano (CBOR) od dAppów.
+    pub fn ada_tx(data: &[u8]) {
+        let _ = ada::parse_tx(data);
+    }
+
+    /// Transakcje Hedera (protobuf) od dAppów i ich przegląd.
+    pub fn hbar_tx(data: &[u8]) {
+        let _ = proto::parse(data);
+        let _ = hbar::parse_transaction_list(data);
+        if let Ok(me) = hbar::Id::parse("0.0.1001") {
+            let _ = hbar::review_body(data, &me, &|_| None);
+        }
+    }
+
+    /// Koperty Stellar (XDR) i autoryzacje Soroban.
+    pub fn xlm_envelope(data: &[u8]) {
+        let _ = xlm::parse_envelope(&BASE64.encode(data), &[7u8; 32]);
+        let _ = soroban::decode_val(data);
+        let _ = soroban::parse_auth(data);
+    }
+
+    /// JSON od dAppów: transakcje EVM (XDC), dane EIP-712 i transakcje XRPL.
+    pub fn json_requests(data: &[u8]) {
+        let Ok(v) = serde_json::from_slice::<serde_json::Value>(data) else { return };
+        let me = [9u8; 20];
+        if let Ok(t) = evm::parse_dapp_tx(&v, &me) {
+            let _ = evm::review_tx(&t, &me, &|_| None);
+        }
+        if let Ok(t) = evm::typed_data(&v) {
+            let _ = evm::review_typed(&t);
+        }
+        let _ = xrp::review(&v, "rHb9CJAWyB4rj91VRWn96DkukG4bwdtyTh");
+    }
+
+    /// Kody QR z kamery (obraz w skali szarości).
+    pub fn qr(data: &[u8]) {
+        if data.len() < 2 {
+            return;
+        }
+        let w = 1 + (data[0] as usize % 96);
+        let px = &data[1..];
+        let h = px.len() / w;
+        if h == 0 {
+            return;
+        }
+        let _ = crate::qr::decode_gray(w, h, &px[..w * h]);
+    }
+}
 
 use algo::{address, falcon_account, format_amount, mnemonic, tx, USDC_ASSET_ID};
 use data_encoding::BASE64;
@@ -193,14 +265,20 @@ fn check_backoff(st: &AppState) -> R<()> {
 fn register_failure(st: &AppState) {
     let mut i = st.inner.lock().unwrap();
     i.failures += 1;
-    if i.failures >= 3 {
-        let secs = 2u64.pow((i.failures - 2).min(8)) * 5; // 10 s … ~21 min
-        i.blocked_until = Some(Instant::now() + Duration::from_secs(secs));
+    let mut until_unix = 0;
+    if let Some(d) = lockout::delay(i.failures) {
+        // 10 s … ~21 min
+        i.blocked_until = Some(Instant::now() + d);
+        until_unix = lockout::now_unix() + d.as_secs();
     }
+    // licznik przetrwa restart aplikacji (lockout.rs)
+    lockout::store(&st.dir, &lockout::Lockout { failures: i.failures, until_unix });
 }
 
 /// Odszyfrowanie sejfu na czas operacji. Argon2 działa w wątku blokującym.
 async fn open_vault(app: &tauri::AppHandle, st: &AppState, password: String) -> R<(vault::VaultFile, Payload)> {
+    // hasło jest czyszczone z pamięci, gdy przestaje być potrzebne
+    let password = zeroize::Zeroizing::new(password);
     let _kdf = KDF_GATE.lock().await;
     check_backoff(st)?;
     let dir = st.dir.clone();
@@ -217,6 +295,9 @@ async fn open_vault(app: &tauri::AppHandle, st: &AppState, password: String) -> 
         Err(e) if e == "Błędne hasło" => register_failure(st),
         Ok(_) => {
             let mut i = st.inner.lock().unwrap();
+            if i.failures > 0 || i.blocked_until.is_some() {
+                lockout::store(&st.dir, &lockout::Lockout::default());
+            }
             i.failures = 0;
             i.blocked_until = None;
         }
@@ -226,6 +307,7 @@ async fn open_vault(app: &tauri::AppHandle, st: &AppState, password: String) -> 
 }
 
 async fn save_vault(app: &tauri::AppHandle, st: &AppState, password: String, old: Option<vault::VaultFile>, p: Payload) -> R<Vec<AccountView>> {
+    let password = zeroize::Zeroizing::new(password);
     let dir = st.dir.clone();
     let app2 = app.clone();
     let views: Vec<AccountView> = p.accounts.iter().map(|a| a.view()).collect();
@@ -976,21 +1058,41 @@ async fn prepare_optin(st: State<'_, AppState>, id: String, asset: Option<u64>) 
 
 /// Krok 1 przejścia na natywny Falcon: upewnij się, że klucz docelowy jest w sejfie
 /// ZANIM cokolwiek trafi do sieci. Dla konta z frazą 25 słów klucz Falcon wynika
-/// z tej samej frazy (jak w Pera), więc nowej frazy nie ma.
+/// domyślnie z tej samej frazy (jak w Pera), więc nowej frazy nie ma.
+///
+/// `fresh = true`: zamiast tego nowy, losowy klucz Falcon z własną frazą 25 słów.
+/// Stara fraza mogła latami leżeć w innym portfelu; po rekey na nowy klucz jej
+/// wyciek nie daje już władzy nad środkami. Dozwolone tylko, gdy konto nie jest
+/// jeszcze przekluczone – inaczej nadpisanie klucza odcięłoby portfel od konta.
 #[tauri::command]
-async fn rekey_begin(app: tauri::AppHandle, st: State<'_, AppState>, password: String, id: String) -> R<Value> {
+async fn rekey_begin(app: tauri::AppHandle, st: State<'_, AppState>, password: String, id: String, fresh: Option<bool>) -> R<Value> {
     let _rmw = VAULT_RMW.lock().await;
     touch(&st)?;
+    let fresh = fresh.unwrap_or(false);
+    if fresh {
+        let v = find_view(&st, &id)?;
+        let acct = fetch_account(&st, &v.address).await?;
+        if acct["auth-addr"].as_str().is_some_and(|s| !s.is_empty()) {
+            return Err("Konto jest już przekluczone (rekey) – nowa fraza nie jest możliwa".into());
+        }
+    }
     let (f, mut p) = open_vault(&app, &st, password.clone()).await?;
     let a = p.accounts.iter_mut().find(|a| a.id == id).ok_or("Nie ma takiego konta")?;
     if a.kind == "pq" {
         return Err("To już jest natywne konto Falcon".into());
     }
-    let same_phrase = a.kind == "ed25519"
+    let derived_from_phrase = a.kind == "ed25519"
         && match (&a.ed_seed, &a.pq_entropy) {
             (Some(e), Some(q)) => e.0.as_slice() == q.0.as_slice(),
             _ => false,
         };
+    if fresh && derived_from_phrase {
+        // klucz z tej samej frazy da się zawsze odtworzyć z ed_seed, więc nic nie ginie
+        a.pq_entropy = None;
+        a.pq_address = None;
+        a.pq_pk = None;
+    }
+    let same_phrase = derived_from_phrase && !fresh;
     let words: Vec<String> = if same_phrase {
         vec![]
     } else if let Some(e) = &a.pq_entropy {
@@ -1998,9 +2100,10 @@ pub fn run() {
             let _ = &win;
             let w = wc::Wc::new(&dir);
             w.set_project(&settings.wc_project_id);
+            let (failures, blocked_until) = lockout::restore(&dir);
             app.manage(AppState {
                 dir,
-                inner: Mutex::new(Inner { accounts: None, last_activity: Instant::now(), drafts: HashMap::new(), failures: 0, blocked_until: None }),
+                inner: Mutex::new(Inner { accounts: None, last_activity: Instant::now(), drafts: HashMap::new(), failures, blocked_until }),
                 net: tokio::sync::RwLock::new(net::Net::new(settings)),
                 wc: w,
                 assets: Mutex::new(HashMap::new()),

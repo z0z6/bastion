@@ -34,7 +34,7 @@ przez WalletConnect v2, szybkie odblokowanie PIN-em i odciskiem palca (Android).
 |---|---|---|
 | Autoryzacja wydatków na łańcuchu | **Falcon-1024** natywny (schemat `f1`, go-algorand v5) | ✔ – sieć odrzuci transakcję bez podpisu Falcon |
 | Adres konta Falcon | `SHA512/256("PQA"‖"f1"‖salt‖pk)`, salt dobrany tak, by adres **nie był punktem Ed25519** | ✔ – nie istnieje żaden klucz Ed25519 do tego adresu |
-| Stare konta Ed25519 (Pera/Defly) | import 25 słów + **rekey na klucz Falcon z tej samej frazy** (adres się nie zmienia) | ✔ po rekey; ✘ przed rekey |
+| Stare konta Ed25519 (Pera/Defly) | import 25 słów + **rekey na klucz Falcon** (adres się nie zmienia): z tej samej frazy albo – bezpieczniej – z **nowej frazy**, po której stara fraza nie ma już władzy nad środkami | ✔ po rekey; ✘ przed rekey |
 | Konta Falcon LogicSig z wersji 1.0 | rekey na natywny Falcon (nowa fraza 25 słów) | ✔ |
 | Sejf z kluczami | Argon2id → HKDF-SHA3-512 → **AES-256-GCM-SIV + XChaCha20-Poly1305** (kaskada) + commitment HMAC-SHA3-256 | ✔ – klucze 256-bit (Grover ⇒ ≥128 bit) |
 | Połączenia z węzłem | TLS 1.3, wymiana kluczy **X25519MLKEM768** (ML-KEM, FIPS 203) preferowana | ✔ przy serwerze z ML-KEM, inaczej klasyczne X25519 |
@@ -165,6 +165,11 @@ Kwota przechodzi 1:1, a koszt jest stały i znany przed podpisem:
   Środki da się odzyskać ich CLI: `falcon create --from-mnemonic "…"`.
 * Implementacja Falcona to biblioteka C z [`algorand/falcon`](https://github.com/algorand/falcon) (MIT) –
   ta sama, której używa `go-algorand` do weryfikacji, z emulacją FP (podpisy bit-identyczne na każdym CPU).
+  Workflow `falcon-sanitize.yml` sprawdza, że pliki w `falcon-c/` są bajt w bajt takie jak upstream na
+  commicie z `UPSTREAM_COMMIT`, i uruchamia test pod AddressSanitizer + UBSan osobno dla ścieżki
+  telefonów (ARM) i komputerów (x86) – `tests/falcon_sanitize/`.
+* Parsery danych od dAppów (msgpack, CBOR, protobuf, XDR, JSON EVM/XRPL) i dekoder QR są fuzzowane
+  raz w tygodniu (`src-tauri/fuzz`, workflow `fuzz.yml`).
 * `cargo test --lib` sprawdza:
   * wektory KAT z `falcon-signatures` (ziarno → klucz publiczny → adres, predykat krzywej),
   * **bajt w bajt** podpisane grupy transakcji wobec oficjalnego `go-algorand-sdk` + `falcon-signatures`
@@ -191,7 +196,7 @@ Ochrona przed słabościami systemu:
 | Kopia zapasowa systemu | sejf `0600` w katalogu `0700` | `allowBackup=false` |
 | Atak na WebView (XSS) | ścisłe CSP, brak `unsafe-inline`, `freezePrototype`, zero uprawnień wtyczek; JS nie ma komendy do podpisu bez hasła | jw. + wtyczka natywna nie wystawia komend dla JS |
 | Podmiana adresu w schowku | walidacja sumy kontrolnej, wyróżnienie pierwszych/ostatnich 6 znaków | jw. |
-| Zgadywanie hasła w aplikacji | wykładnicza blokada po 3 błędach | jw. |
+| Zgadywanie hasła w aplikacji | wykładnicza blokada po 3 błędach, zapisana na dysku (restart jej nie zeruje) | jw. |
 | Auto-blokada | 5 min bezczynności, 60 s w tle | jw. |
 
 ### dAppy i swapy
@@ -208,6 +213,8 @@ Ochrona przed słabościami systemu:
   po 5 błędach slot PIN jest kasowany. Trywialne PIN-y (000000, 123456…) są odrzucane.
 * Odcisk: klucz Keystore wymagający biometrii klasy STRONG, unieważniany po dodaniu nowego odcisku.
 * Odblokowanie pokazuje tylko listę kont – do podpisu nadal potrzebne jest pełne hasło.
+
+Zgłaszanie podatności i sprawdzanie pobranych plików: [`SECURITY.md`](SECURITY.md).
 
 **Ograniczenia (uczciwie):** żaden portfel programowy nie obroni się przed systemem z rootem/keyloggerem
 działającym z uprawnieniami jądra; do dużych kwot używaj urządzenia przeznaczonego tylko do portfela.
