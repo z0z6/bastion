@@ -74,6 +74,11 @@ jobs:
           cargo install cargo-audit --locked
           # RUSTSEC-2026-0620 dotyczy tylko backendu AVX-512 curve25519-dalek 4.x na nightly – budujemy na stable
           cargo audit --ignore RUSTSEC-2026-0620
+      - name: cargo deny (źródła zależności, wycofane wersje)
+        working-directory: src-tauri
+        run: |
+          cargo install cargo-deny --locked
+          cargo deny --locked check bans sources
       - name: npm audit (narzędzia budowania)
         run: npm audit --omit=optional --audit-level=high
 

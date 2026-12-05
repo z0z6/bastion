@@ -1,0 +1,76 @@
+name: falcon-sanitize
+
+# Kod C Falcona (src-tauri/falcon-c) podpisuje każdą transakcję z konta Falcon.
+# Ten workflow sprawdza dwie rzeczy:
+#  1. pliki są bajt w bajt takie jak w github.com/algorand/falcon na commicie
+#     z falcon-c/UPSTREAM_COMMIT (każda lokalna zmiana musi być świadoma),
+#  2. kod nie ma błędów pamięci ani niezdefiniowanych zachowań (ASan + UBSan),
+#     osobno dla ścieżki telefonów (ARM) i komputerów (x86).
+
+on:
+  push:
+    branches: [main]
+    paths: ["src-tauri/falcon-c/**", "src-tauri/tests/falcon_sanitize/**", ".github/workflows/falcon-sanitize.yml"]
+  pull_request:
+    paths: ["src-tauri/falcon-c/**", "src-tauri/tests/falcon_sanitize/**", ".github/workflows/falcon-sanitize.yml"]
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  upstream:
+    name: Zgodność z algorand/falcon
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Porównanie z upstreamem
+        run: |
+          COMMIT=$(tr -d '[:space:]' < src-tauri/falcon-c/UPSTREAM_COMMIT)
+          echo "Upstream: $COMMIT"
+          git init -q /tmp/falcon
+          git -C /tmp/falcon fetch -q --depth 1 https://github.com/algorand/falcon "$COMMIT"
+          git -C /tmp/falcon checkout -q FETCH_HEAD
+          status=0
+          for f in src-tauri/falcon-c/*.c src-tauri/falcon-c/*.h; do
+            b=$(basename "$f")
+            if [ ! -f "/tmp/falcon/$b" ]; then
+              echo "::error file=$f::Plik nie istnieje w upstreamie"; status=1
+            elif ! cmp -s "$f" "/tmp/falcon/$b"; then
+              echo "::error file=$f::Różni się od upstreamu"; diff -u "/tmp/falcon/$b" "$f" | head -50; status=1
+            else
+              echo "OK $b"
+            fi
+          done
+          exit $status
+
+  sanitize:
+    name: ASan + UBSan (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Telefony (aarch64, armv7): odczyt bajt po bajcie, pełny UBSan.
+          - { name: ścieżka ARM, flags: "-DFALCON_UNALIGNED=0" }
+          # Linux x86_64: upstream celowo czyta uint64_t bez wyrównania
+          # (inner.h, prng_get_u64) – x86 obsługuje to sprzętowo.
+          - { name: ścieżka x86, flags: "-fno-sanitize=alignment" }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Budowanie i test
+        working-directory: src-tauri
+        run: |
+          F=falcon-c
+          gcc -O1 -g -fno-strict-aliasing -fsanitize=address,undefined -fno-sanitize-recover=all \
+            -fno-omit-frame-pointer ${{ matrix.flags }} -I "$F" \
+            "$F"/codec.c "$F"/common.c "$F"/deterministic1024.c "$F"/falcon.c "$F"/fft.c "$F"/fpr.c \
+            "$F"/keygen.c "$F"/rng.c "$F"/shake.c "$F"/sign.c "$F"/vrfy.c \
+            tests/falcon_sanitize/falcon_sanitize.c -o /tmp/falcon_sanitize
+          ASAN_OPTIONS=detect_leaks=1:abort_on_error=1 /tmp/falcon_sanitize

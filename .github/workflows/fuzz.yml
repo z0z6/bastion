@@ -1,0 +1,50 @@
+name: fuzz
+
+# Fuzzing parserów, które dostają bajty od obcych: transakcje dAppów (msgpack, CBOR,
+# protobuf, XDR, JSON) i obrazy z kamery (QR). Raz w tygodniu i na żądanie, bo każdy
+# cel działa kilka minut. Znalezione dane wywołujące błąd trafiają do artefaktu
+# „fuzz-crashes” – odtworzenie: cargo fuzz run <cel> <plik>.
+
+on:
+  schedule:
+    - cron: "23 3 * * 0"
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: "Czas na jeden cel (s)"
+        default: "300"
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: cargo fuzz (${{ matrix.target }})
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [algo_msgpack, ada_tx, hbar_tx, xlm_envelope, json_requests, qr]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with: { toolchain: nightly }
+      - name: System deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev
+      - name: cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+      - name: Fuzzing
+        working-directory: src-tauri
+        env:
+          SECONDS_PER_TARGET: ${{ github.event.inputs.seconds || '300' }}
+        run: cargo +nightly fuzz run ${{ matrix.target }} -- -max_total_time="$SECONDS_PER_TARGET" -rss_limit_mb=4096 -max_len=65536
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: failure()
+        with:
+          name: fuzz-crashes-${{ matrix.target }}
+          path: src-tauri/fuzz/artifacts/
+          if-no-files-found: ignore
