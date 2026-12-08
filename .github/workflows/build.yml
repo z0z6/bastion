@@ -95,7 +95,7 @@ jobs:
         env:
           COINGECKO_API_KEY: ${{ secrets.COINGECKO_API_KEY }}
         run: node tools/fetch-icons.mjs
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: net-icons, path: src/icons/net-*.*, if-no-files-found: warn, retention-days: 7 }
   linux:
     needs: [test, icons]
@@ -141,7 +141,7 @@ jobs:
           cp src-tauri/target/release/bundle/deb/*.deb out/
           cp src-tauri/target/release/bundle/appimage/*.AppImage out/
           cd out && sha256sum * > SHA256SUMS-linux.txt && cat SHA256SUMS-linux.txt
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: bastion-linux, path: out/* }
 
   android:
@@ -254,7 +254,7 @@ jobs:
           $BT/apksigner verify --print-certs "out/Bastion-$VER-android.apk"
           rm -f ks.jks aligned.apk
           cd out && sha256sum * > SHA256SUMS-android.txt && cat SHA256SUMS-android.txt
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: bastion-android, path: out/* }
 
   release:
