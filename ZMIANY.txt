@@ -1,64 +1,28 @@
-Wzmocnienie bezpieczeństwa Bastionu – etap 1 planu („Bastion i Szept – plan wzmocnienia bezpieczeństwa”).
+Bastion – etap 2 planu bezpieczeństwa (część bez nowych zależności): sesje WalletConnect.
 Skopiuj zawartość folderu bastion/ do repo, nadpisując pliki. Żaden plik nie jest usuwany.
 
 CO SIĘ ZMIENIA
-1. Rekey konta Ed25519 na Falcon: wybór „Nowa fraza (bezpieczniej)” albo „Ta sama fraza 25 słów”.
-   Nowa fraza = nowy losowy klucz Falcon; po rekey stara fraza (np. z Pera) nie ma władzy nad
-   środkami. Rdzeń odmawia nowej frazy, gdy konto jest już przekluczone (sprawdza auth-addr
-   w sieci), więc nie da się odciąć portfela od konta.
-2. Licznik błędnych haseł zapisany na dysku (lockout.rs): restart aplikacji nie zeruje blokady;
-   cofnięty zegar nie zablokuje portfela dłużej niż ~21 min.
-3. Hasło w rdzeniu jako Zeroizing<String> w open_vault/save_vault (czyszczone z pamięci).
-   Pola haseł w interfejsie były już czyszczone przez closeSheet() – bez zmian.
-4. Schowek: po 60 s czyszczony, jeśli nadal zawiera to, co skopiował Bastion (cudzej zawartości
-   nigdy nie kasuje; gdy system nie pozwala odczytać schowka, nic nie robi).
-5. Falcon (C): workflow falcon-sanitize.yml – porównanie falcon-c/ z algorand/falcon na commicie
-   z UPSTREAM_COMMIT oraz test pod ASan + UBSan dla ścieżki ARM i x86
-   (tests/falcon_sanitize/falcon_sanitize.c).
-   Sprawdzone przed wysłaniem: wszystkie 16 plików C jest bajt w bajt zgodnych z upstreamem,
-   test przechodzi pod gcc + ASan + UBSan na obu ścieżkach. UBSan zgłasza na x86 celowy
-   odczyt uint64_t bez wyrównania w upstreamie (inner.h, prng_get_u64) – x86 obsługuje to
-   sprzętowo, telefony (ARM) używają odczytu bajt po bajcie; stąd osobne ustawienia.
-6. Fuzzing: src-tauri/fuzz (6 celów: msgpack Algorand + kanoniczność, CBOR Cardano, protobuf
-   Hedera, XDR Stellar/Soroban, JSON EVM/EIP-712/XRPL, QR) i workflow fuzz.yml (co tydzień
-   i na żądanie). Wejścia w lib.rs (moduł fuzzing) kompilują się tylko z funkcją „fuzzing”.
-7. Job audit: dodatkowo cargo deny (tylko crates.io, wycofane wersje) – src-tauri/deny.toml.
-8. SECURITY.md, README zaktualizowane.
+1. Sesja WalletConnect żyje najwyżej 24 h (było 7 dni); przedłużenia przez dApp też są ograniczone
+   do 24 h. Kanał WC szyfruje klasyczny X25519, więc krótsza sesja to mniej ruchu pod jednym kluczem
+   i krótsze okno, w którym dApp zna adresy i może wysyłać prośby.
+2. Wygasła sesja jest jawnie kończona (wc_sessionDelete) – dApp nie myśli, że nadal jest połączony.
+3. Ręczna blokada portfela („Zablokuj”) rozłącza wszystkie dAppy i usuwa czekające prośby
+   i propozycje. Automatyczna blokada po 5 min sesji nie rusza (inaczej dApp zrywałby się przy każdej
+   przerwie).
+4. Parowanie po zatwierdzeniu sesji żyje 7 dni (było 30).
+5. Nowy test jednostkowy: wc.rs, sessions_expire_and_end_on_lock. README: nowy wiersz w tabeli zagrożeń.
 
 PLIKI
-[ZMIENIONY] .github/workflows/build.yml
 [ZMIENIONY] README.md
-[ZMIENIONY] src-tauri/Cargo.toml
 [ZMIENIONY] src-tauri/src/lib.rs
-[ZMIENIONY] src/app.js
-[NOWY]      .github/workflows/falcon-sanitize.yml
-[NOWY]      .github/workflows/fuzz.yml
-[NOWY]      SECURITY.md
-[NOWY]      src-tauri/deny.toml
-[NOWY]      src-tauri/fuzz/.gitignore
-[NOWY]      src-tauri/fuzz/Cargo.toml
-[NOWY]      src-tauri/fuzz/README.md
-[NOWY]      src-tauri/fuzz/fuzz_targets/ada_tx.rs
-[NOWY]      src-tauri/fuzz/fuzz_targets/algo_msgpack.rs
-[NOWY]      src-tauri/fuzz/fuzz_targets/hbar_tx.rs
-[NOWY]      src-tauri/fuzz/fuzz_targets/json_requests.rs
-[NOWY]      src-tauri/fuzz/fuzz_targets/qr.rs
-[NOWY]      src-tauri/fuzz/fuzz_targets/xlm_envelope.rs
-[NOWY]      src-tauri/src/lockout.rs
-[NOWY]      src-tauri/tests/falcon_sanitize/falcon_sanitize.c
+[ZMIENIONY] src-tauri/src/wc.rs
 
 WAŻNE PRZED SCALENIEM
-- Kod Rust NIE był kompilowany w środowisku, w którym powstał. Pliki parsują się (rustfmt),
-  nowych zależności nie ma (Cargo.lock bez zmian; funkcja „fuzzing” nie dokłada crate'ów).
-  JS przeszedł `node --check`. Pierwszą weryfikacją jest CI: wrzuć zmiany jako pull request.
-- Nowe testy: src-tauri/src/lockout.rs (3 testy) – uruchamia je istniejący `cargo test --lib`.
-- Fuzz crate ma osobny workspace i własny Cargo.lock (ignorowany w .gitignore). Pierwsze
-  uruchomienie fuzz.yml może wymagać drobnej poprawki builda (tauri + sanitizer) – workflow
-  nie blokuje wydań.
-- Sprawdź ręcznie: rekey konta Ed25519 z nową frazą na małej kwocie, potem „Pokaż frazę”
-  powinno pokazać osobno frazę Algorand i nową frazę Falcon.
+- Kod nie był kompilowany; pliki parsują się (rustfmt), zależności bez zmian. Pierwszą weryfikacją
+  jest CI (cargo test --lib uruchomi nowy test).
+- Sprawdź ręcznie: połącz dApp, kliknij „Zablokuj” – dApp powinien pokazać rozłączenie.
 
-USTAWIENIA GITHUBA (ręcznie)
-- Settings → Code security → Private vulnerability reporting: Enable.
-- Settings → Branches → reguła dla main: Require a pull request, Require status checks
-  (test, linux, android), Require signed commits.
+CZEGO TU NIE MA (nowe biblioteki albo czekanie na sieć)
+- drugi czynnik FIDO2/TPM, tryb offline z animowanymi kodami QR (BC-UR), funkcje Cargo dla każdej
+  sieci, multisig Falcon (Algorand zapowiedział postkwantowy multisig, Bastion podłączy go, gdy
+  zadziała w sieci), higiena adresów w sieciach bez podpisów PQ.

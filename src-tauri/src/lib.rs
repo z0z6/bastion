@@ -517,6 +517,10 @@ fn lock(st: State<AppState>) {
         i.drafts.clear();
     }
     clear_drafts(&st);
+    // Ręczna blokada kończy też sesje WalletConnect (wc.rs, disconnect_all).
+    // Automatyczna blokada po 5 min ich nie rusza – inaczej dApp zrywałby się
+    // przy każdej przerwie w pracy.
+    st.wc.disconnect_all();
 }
 
 #[tauri::command]

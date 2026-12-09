@@ -197,6 +197,7 @@ Ochrona przed słabościami systemu:
 | Atak na WebView (XSS) | ścisłe CSP, brak `unsafe-inline`, `freezePrototype`, zero uprawnień wtyczek; JS nie ma komendy do podpisu bez hasła | jw. + wtyczka natywna nie wystawia komend dla JS |
 | Podmiana adresu w schowku | walidacja sumy kontrolnej, wyróżnienie pierwszych/ostatnich 6 znaków | jw. |
 | Zgadywanie hasła w aplikacji | wykładnicza blokada po 3 błędach, zapisana na dysku (restart jej nie zeruje) | jw. |
+| Długo otwarte sesje dAppów | sesja WalletConnect żyje najwyżej 24 h (standard: 7 dni), wygasła jest jawnie kończona (`wc_sessionDelete`), a ręczna blokada portfela rozłącza wszystkie dAppy (kanał WC to klasyczny X25519: krótsza sesja to mniej ruchu pod jednym kluczem) | jw. |
 | Auto-blokada | 5 min bezczynności, 60 s w tle | jw. |
 
 ### dAppy i swapy

@@ -91,6 +91,11 @@ const FIVE_MIN: u64 = 300;
 const MAX_PENDING_PER_SESSION: usize = 16;
 const ONE_DAY: u64 = 86400;
 const SEVEN_DAYS: u64 = 7 * 86400;
+/// Najdłuższe życie sesji z dAppem. Standard WalletConnect to 7 dni; krótsza sesja
+/// to krótsze okno, w którym dApp może wysyłać prośby i zna adresy kont.
+/// Kanał WC szyfruje klasyczny X25519 – im krócej żyje klucz sesji, tym mniej
+/// ruchu da się nagrać pod jednym kluczem.
+const SESSION_TTL: u64 = ONE_DAY;
 
 /// Adres relaya. Zmienna BASTION_WC_RELAY działa tylko w buildach debug (testy z lokalnym relayem).
 fn relay_url() -> String {
@@ -568,7 +573,7 @@ impl Wc {
             "wc_sessionExtend" => {
                 if let Some(e) = v["params"]["expiry"].as_u64() {
                     if let Some(x) = self.st.lock().unwrap().sessions.get_mut(topic) {
-                        x.expiry = e.min(now() + SEVEN_DAYS);
+                        x.expiry = e.min(now() + SESSION_TTL);
                     }
                     self.save();
                 }
@@ -787,7 +792,7 @@ impl Wc {
         let sym = derive_sym_key(&sk, &p.proposer_pub);
         zeroize::Zeroize::zeroize(&mut sk);
         let topic = topic_of(&sym);
-        let expiry = now() + SEVEN_DAYS;
+        let expiry = now() + SESSION_TTL;
         let session = Session {
             topic: topic.clone(),
             sym_key: HEXLOWER.encode(&sym),
@@ -802,7 +807,7 @@ impl Wc {
             let mut s = self.st.lock().unwrap();
             s.sessions.insert(topic.clone(), session.clone());
             if let Some(x) = s.pairings.get_mut(&p.pairing_topic) {
-                x.expiry = now() + 30 * 86400;
+                x.expiry = now() + SEVEN_DAYS;
             }
         }
         self.save();
@@ -861,9 +866,15 @@ impl Wc {
     }
 
     pub fn sessions(&self) -> Vec<Session> {
-        let mut s = self.st.lock().unwrap();
+        // Wygasłe sesje kończymy jawnie (wc_sessionDelete), żeby dApp nie myślał,
+        // że nadal jest połączony.
         let t = now();
-        s.sessions.retain(|_, x| x.expiry > t);
+        let expired: Vec<String> =
+            self.st.lock().unwrap().sessions.values().filter(|x| x.expiry <= t).map(|x| x.topic.clone()).collect();
+        for topic in &expired {
+            self.disconnect(topic);
+        }
+        let s = self.st.lock().unwrap();
         let mut v: Vec<Session> = s.sessions.values().cloned().collect();
         v.sort_by(|a, b| a.peer_name.cmp(&b.peer_name));
         v
@@ -881,6 +892,19 @@ impl Wc {
         }
         self.st.lock().unwrap().sessions.remove(topic);
         self.save();
+    }
+
+    /// Kończy wszystkie sesje – przy ręcznej blokadzie portfela. Każdy dApp dostaje
+    /// wc_sessionDelete, a czekające prośby i propozycje przepadają: po odblokowaniu
+    /// trzeba połączyć się od nowa, świadomie.
+    pub fn disconnect_all(&self) {
+        let topics: Vec<String> = self.st.lock().unwrap().sessions.keys().cloned().collect();
+        for topic in &topics {
+            self.disconnect(topic);
+        }
+        let mut s = self.st.lock().unwrap();
+        s.requests.clear();
+        s.proposals.clear();
     }
 
     /// Adresy Algorand udostępnione w sesji (bez prefiksu CAIP).
@@ -928,6 +952,41 @@ fn save_file(path: &std::path::Path, p: &Persist) {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+
+    fn session(topic: &str, expiry: u64) -> Session {
+        Session {
+            topic: topic.into(),
+            sym_key: HEXLOWER.encode(&[5u8; 32]),
+            pairing_topic: "p".into(),
+            peer_name: "dApp".into(),
+            peer_url: "https://example.org".into(),
+            accounts: vec![],
+            expiry,
+            namespaces: vec![],
+        }
+    }
+
+    /// Wygasłe sesje znikają z listy, a ręczna blokada kończy wszystkie (bez relaya
+    /// wiadomości wc_sessionDelete po prostu przepadają – test sprawdza stan).
+    #[test]
+    fn sessions_expire_and_end_on_lock() {
+        let dir = std::env::temp_dir().join(format!("bastion-wc-ttl-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let w = Wc::new(&dir);
+        {
+            let mut s = w.st.lock().unwrap();
+            s.sessions.insert("old".into(), session("old", now() - 1));
+            s.sessions.insert("a".into(), session("a", now() + SESSION_TTL));
+            s.sessions.insert("b".into(), session("b", now() + SESSION_TTL));
+        }
+        let left: Vec<String> = w.sessions().into_iter().map(|x| x.topic).collect();
+        assert_eq!(left.len(), 2);
+        assert!(!left.contains(&"old".to_string()));
+        w.disconnect_all();
+        assert!(w.sessions().is_empty());
+        assert!(SESSION_TTL <= ONE_DAY);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
     /// Wektory do porównania z @walletconnect/utils i relay-auth (tests/xcheck_js/wc.mjs).
     #[test]
     fn export_wc_vectors() {
