@@ -1,28 +1,20 @@
-Bastion – etap 2 planu bezpieczeństwa (część bez nowych zależności): sesje WalletConnect.
-Skopiuj zawartość folderu bastion/ do repo, nadpisując pliki. Żaden plik nie jest usuwany.
+Bastion – poprawka zależności po nowych ostrzeżeniach RustSec (6 grudnia 2026).
+Skopiuj zawartość folderu bastion/ do repo, nadpisując pliki.
 
-CO SIĘ ZMIENIA
-1. Sesja WalletConnect żyje najwyżej 24 h (było 7 dni); przedłużenia przez dApp też są ograniczone
-   do 24 h. Kanał WC szyfruje klasyczny X25519, więc krótsza sesja to mniej ruchu pod jednym kluczem
-   i krótsze okno, w którym dApp zna adresy i może wysyłać prośby.
-2. Wygasła sesja jest jawnie kończona (wc_sessionDelete) – dApp nie myśli, że nadal jest połączony.
-3. Ręczna blokada portfela („Zablokuj”) rozłącza wszystkie dAppy i usuwa czekające prośby
-   i propozycje. Automatyczna blokada po 5 min sesji nie rusza (inaczej dApp zrywałby się przy każdej
-   przerwie).
-4. Parowanie po zatwierdzeniu sesji żyje 7 dni (było 30).
-5. Nowy test jednostkowy: wc.rs, sessions_expire_and_end_on_lock. README: nowy wiersz w tabeli zagrożeń.
+[ZMIENIONY] src-tauri/Cargo.lock
 
-PLIKI
-[ZMIENIONY] README.md
-[ZMIENIONY] src-tauri/src/lib.rs
-[ZMIENIONY] src-tauri/src/wc.rs
+Powód: job „audit” (cargo audit) zatrzymał się na trzech podatnościach serde_json 1.0.154
+(RUSTSEC-2026-0649, -0650, -0659). Poprawka podnosi wersje w obrębie tej samej linii semver:
+  serde_json        1.0.154 -> 1.0.157  (poprawione podatności)
+  serde, serde_core, serde_derive  1.0.229 -> 1.0.230  (1.0.229 wycofana – yanked)
+  pin-project-lite  0.2.18  -> 0.2.19   (0.2.18 wycofana – yanked)
+Kod i Cargo.toml bez zmian. Zależności tych wersji są takie same jak poprzednich (sprawdzone
+w indeksie crates.io), poza przypięciami =1.0.230 między trzema crate'ami serde, podniesionymi razem.
 
-WAŻNE PRZED SCALENIEM
-- Kod nie był kompilowany; pliki parsują się (rustfmt), zależności bez zmian. Pierwszą weryfikacją
-  jest CI (cargo test --lib uruchomi nowy test).
-- Sprawdź ręcznie: połącz dApp, kliknij „Zablokuj” – dApp powinien pokazać rozłączenie.
+Sprawdzone przed wysłaniem:
+- sumy kontrolne wszystkich 523 crate'ów w Cargo.lock zgodne z crates.io, brak wycofanych wersji;
+- wszystkie 108 zależności od podniesionych crate'ów spełniają wymagania wersji;
+- skan bazą RustSec (stan z 9.12.2026): zostaje tylko RUSTSEC-2026-0620 (curve25519-dalek 4.x,
+  backend AVX-512 na nightly), który workflow świadomie ignoruje, i ostrzeżenie „chrono unmaintained”.
 
-CZEGO TU NIE MA (nowe biblioteki albo czekanie na sieć)
-- drugi czynnik FIDO2/TPM, tryb offline z animowanymi kodami QR (BC-UR), funkcje Cargo dla każdej
-  sieci, multisig Falcon (Algorand zapowiedział postkwantowy multisig, Bastion podłączy go, gdy
-  zadziała w sieci), higiena adresów w sieciach bez podpisów PQ.
+Uwaga: Dependabot może wkrótce otworzyć własny PR z tymi samymi aktualizacjami – wtedy wystarczy jeden z nich.
