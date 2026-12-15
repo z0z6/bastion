@@ -11,7 +11,7 @@
     "test": "cd src-tauri && cargo test --lib"
   },
   "devDependencies": {
-    "@fontsource/inter": "^5.2.8",
+    "@fontsource/inter": "^5.3.2",
     "@tauri-apps/cli": "2.13.0"
   }
 }
